@@ -1833,6 +1833,7 @@ const ALL_LAYERS = 0xffffffff | 0
 const SHARE_MATERIALS = typeof window !== 'undefined' &&
   !new URLSearchParams(window.location.search).has('noshare') && !MAT_PROFILE && !BLEND_EXP && !(PICK && BLEND_MODE)
 /** Diagnostics for GPU cost tests: ?nologdepth=1, ?nopreserve=1, ?dpr=<n>. */
+const CULL = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('cull') : null
 const PERF_DIAG = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '')
 /** Diagnostic: ?norendertune=1 leaves RenderTuning and n8aoOpaqueOnly off, for before/after comparisons. */
 const NO_RENDER_TUNE = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('norendertune')
@@ -3752,6 +3753,14 @@ export default function ZoneViewer({
             m.alphaTest = 0
             m.depthWrite = true
           }
+          // Hide back faces (scene.backFaces, beta): render state 0x2000 is
+          // two-sided; without it the game culls back faces. The DAT's front
+          // is three's back (99% of triangles wind against their normals,
+          // 2026-11-09). Town interiors stay two-sided: merged, their inward
+          // walls stand in for the buildings from outside. ?cull=front|back
+          // overrides, for comparing.
+          const cull = CULL ?? (scene.backFaces ? 'back' : null)
+          if (cull && !prefab.room && !((prefab.blending >>> 0) & 0x2000)) m.side = cull === 'back' ? THREE.BackSide : THREE.FrontSide
           m.needsUpdate = true
         }
 
@@ -4002,7 +4011,7 @@ export default function ZoneViewer({
         const ruleKind = !zoneRule ? '-' : (prefab.meshName ?? '').startsWith('_') ? 'cut'
           : ((prefab.blending >>> 0) & 0x8000) ? 'blend' : 'solid'
         const shareKey = SHARE_MATERIALS && tex
-          ? [textureId(tex), prefab.blending > 0, isOverlay, ruleKind].join('|') : ''
+          ? [textureId(tex), prefab.blending > 0, isOverlay, ruleKind, mat.side].join('|') : ''
         const shared = shareKey ? sharedMaterials.get(shareKey) : undefined
         if (shared) {
           mat.dispose()
@@ -4670,7 +4679,7 @@ export default function ZoneViewer({
     }
     // Rebuild materials when PCSS is toggled so they compile against the
     // shadow chunk that is actually installed.
-  }, [zoneData, lit, scene.wireframe, shaderVariant, scene.zoneTransparency, genSpawn, zoneLight])
+  }, [zoneData, lit, scene.wireframe, shaderVariant, scene.zoneTransparency, scene.backFaces, genSpawn, zoneLight])
 
   /**
    * Anisotropy, applied to the zone's textures in place.

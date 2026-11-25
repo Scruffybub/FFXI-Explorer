@@ -65,7 +65,7 @@ export function mergeRooms(zone: ParsedZone, rooms: ParsedZone[]): void {
         const p = room.prefabs[inst.meshIndex]
         if (!p) continue
         to = zone.prefabs.length
-        zone.prefabs.push({ ...p, materialIndex: p.materialIndex >= 0 ? p.materialIndex + tOff : p.materialIndex })
+        zone.prefabs.push({ ...p, materialIndex: p.materialIndex >= 0 ? p.materialIndex + tOff : p.materialIndex, room: true })
         remap.set(inst.meshIndex, to)
       }
       zone.instances.push({ meshIndex: to, transform: inst.transform })

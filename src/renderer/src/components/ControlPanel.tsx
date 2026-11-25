@@ -1169,6 +1169,12 @@ export default function ControlPanel({
           info="Decide transparency the way FFXI does: meshes named with a leading underscore (foliage, flags) are cut out, meshes flagged for blending (terrain overlays, water) blend softly, and everything else is solid. This is what fades the ground layers together and gives trees their fine needles. Turn it off to see the older render, where overlays draw at full strength as hard-edged squares."
         />
         <Toggle
+          label="Hide back faces (beta)"
+          checked={scene.backFaces}
+          onChange={v => onScene({ backFaces: v })}
+          info="Draw walls, cliffs and roofs from the front only, as FFXI does, so a wall seen from behind (or from inside it) is see-through instead of a solid backside. Things the game marks as two-sided, like flags and leaves, are untouched. Beta: a few decorations, such as the chevrons on Windurst Waters' bridge awnings, disappear from some angles, and it isn't yet confirmed whether the game shows them."
+        />
+        <Toggle
           label="Zone effects (beta)"
           checked={scene.zoneEffects}
           onChange={v => onScene({ zoneEffects: v })}

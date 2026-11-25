@@ -371,6 +371,16 @@ export interface SceneSettings {
    * kuluu-ffxi dat_mmb.rs submesh_alpha_mode and zone_ffxi.wgsl.
    */
   zoneTransparency: boolean
+  /**
+   * Hide the backs of one-sided surfaces, as FFXI does (beta, off by
+   * default). Render-state 0x2000 marks a two-sided mesh; without it the
+   * game culls back faces (kuluu-ffxi). The DAT's front is three's back:
+   * 99% of triangles wind against their stored normals. Town interiors
+   * (zoneRooms) stay two-sided. Unconfirmed in game: about 1% of triangles
+   * wind the other way (Windurst Waters' awning chevrons), and culled they
+   * vanish (HANDOFF, 2026-11-09).
+   */
+  backFaces: boolean
 
   /**
    * Anisotropic filtering, as a sample count: 1 is off, up to 16.
@@ -546,6 +556,7 @@ export const DEFAULT_SCENE: SceneSettings = {
   moonPhase: -1,
   weatherFogScale: 1,
   zoneTransparency: true,
+  backFaces: false,
   anisotropy: 16,
   mapView: false,
   mapZoom: 1,

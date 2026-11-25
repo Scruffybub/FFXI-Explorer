@@ -93,6 +93,12 @@ export interface ParsedDatFile {
 }
 
 export interface ParsedZoneMesh {
+  /**
+   * A town interior's (lib/zoneRooms, merged from its own file). The game
+   * draws a room only while you're in it; merged, its inward walls stand in
+   * for the building from outside, so they stay two-sided.
+   */
+  room?: boolean
   vertices: number[]      // flat xyz (3 floats per vertex)
   normals: number[]       // flat xyz (3 floats per vertex)
   colors: number[]        // flat rgba 0.0-1.0 (4 floats per vertex)
