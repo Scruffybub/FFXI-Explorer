@@ -3638,6 +3638,10 @@ rather than solved.
       per-zone map scale and offset aren't read yet). Banner and compass go
       in the two corners holding the least map. `drawZoneMap` now returns its
       ink mask (`ink`).
+    - **Tree symbols tried and dropped, 2026-11-24.** The game's own tree
+      (cut at runtime from West Ronfaure's map, 11 x 13 at (244, 227)),
+      stamped at each trunk on grass, worked, but Ryan found it took too much
+      space; maps keep the trunks as the collision traces them (small rings).
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
