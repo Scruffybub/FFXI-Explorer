@@ -3642,6 +3642,40 @@ rather than solved.
       (cut at runtime from West Ronfaure's map, 11 x 13 at (244, 227)),
       stamped at each trunk on grass, worked, but Ryan found it took too much
       space; maps keep the trunks as the collision traces them (small rings).
+    - **Grid alignment, 2026-11-24 (uncommitted; Ryan: match the game's grid).**
+      `lib/mapAlign.ts`: world -> game page is gx = ox + s x, gy = oy - s z
+      (north up, no rotation), fitted per zone against the game's first map
+      page, then the drawer frames exactly the game grid's footprint
+      (mapMaker `frame`, no padding), so the page's 15 x 15 grid is the
+      game's. Not read from the game: where it keeps those numbers is still
+      unknown (it shows your position on its maps, so it has them).
+      - Grid: long straight ink runs give the game grid's corner and cell
+        (16.9, 16.9, 31.88 on West/East Ronfaure; when not found, 15.5,
+        15.8, 32.2 as measured, which matched Bastok and La Theine by eye).
+      - Fields ('land'): an orange hatched band (R - B > paper + 22) rings
+        every coast; flood from the grid frame, the rest is land; our
+        walkable ground over it by intersection over union, starting from
+        equal areas and centroids. First try matched edges to ink: the
+        land's hatching let a shrunken copy fit anywhere (s 0.066).
+      - Towns ('outline'): no band, and street/paper/shading colours
+        overlap. Our outline vs the game's ink both ways (harmonic mean of
+        the two shares within 2 pixels). Free scale wandered (1.34).
+      - **Scales are round:** free land fits gave 0.2024, 0.2018, 0.2010
+        (West/East Ronfaure, South Gustaberg): one game pixel per five
+        yalms. A fit within 15% snaps to 0.2 and refits the offset.
+        Outline fits that don't snap try ROUND_SCALES and keep the best:
+        Bastok Markets lands at 0.8.
+      - Seen by eye on overlays (our outline on the game page): West
+        Ronfaure (IoU 0.67), East Ronfaure (0.60), South Gustaberg (0.56;
+        both North Gustaberg exits on the game's arrows), La Theine (outline
+        0.45 after snapping; the three exits on their arrows), Bastok
+        Markets (0.34 at 0.8: shops, Gold Street, West Gate street). Bastok
+        page: Firewater Circle F-G 8, Gold Street J-K 9, as in game.
+      - Thresholds: land 0.5, outline 0.3; below them the page keeps its
+        own grid and says so. The viewer's note says which method fitted.
+      - Not covered: dungeons (one game page per floor; drawn maps are one
+        page), zones without a game map (own grid). Census:
+        window.__mapAlign {align, map, game, land}, __mapAlignRaw.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

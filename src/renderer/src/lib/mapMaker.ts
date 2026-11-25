@@ -43,6 +43,10 @@ export interface ZoneMap {
   /** Floor triangles, of all collision triangles. */
   floors: number
   triangles: number
+  /** 1 where the ground is reachable (every floor pixel when no seeds landed). */
+  reach: Uint8Array
+  /** Pixels of padding round the drawn area (0 when framed). */
+  pad: number
   /** Share of the drawn ground that is reachable (0 when no seeds landed). */
   reachable: number
   /** 1 where ink was drawn: the page step (mapPage) thickens and colours it. */
@@ -107,7 +111,7 @@ const PALETTES: Record<MapStyle, { paper: RGB; ink: RGB; high: RGB; ground: RGB[
 }
 
 type Seed = [number, number, number]
-interface Bounds { minX: number; maxX: number; minZ: number; maxZ: number }
+export interface Bounds { minX: number; maxX: number; minZ: number; maxZ: number }
 
 /** One trace of an area of the zone at a size: floors, walls and the reachable ground. */
 interface Trace {
@@ -128,7 +132,7 @@ interface Trace {
  * The plan of one zone. `maxSize` caps the longer side in pixels; `seeds`
  * are walkable places (raw DAT x, y, z) the reachable ground grows from.
  */
-export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxSize?: number; seeds?: Seed[] } = {}): ZoneMap {
+export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxSize?: number; seeds?: Seed[]; frame?: Bounds } = {}): ZoneMap {
   const style = opts.style ?? 'clean'
   const maxSize = opts.maxSize ?? 2048
   const seeds = opts.seeds ?? []
@@ -153,8 +157,12 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
   if (!floors) throw new Error('This zone has no walkable ground in its collision data.')
 
   // A coarse first trace finds the reachable ground; the page frames it.
+  // Or a given world rectangle, edge to edge with no padding (mapAlign: the
+  // game's own grid, so the page's 15 x 15 grid falls where the game's does).
   let area = all
-  if (seeds.length) {
+  const pad = opts.frame ? 0 : PAD
+  if (opts.frame) area = opts.frame
+  else if (seeds.length) {
     const coarse = trace(col, kind, all, 768, seeds)
     const r: Bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
     for (let i = 0; i < coarse.reach.length; i++) {
@@ -169,7 +177,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
       }
     }
   }
-  const tr = trace(col, kind, area, maxSize, seeds)
+  const tr = trace(col, kind, area, maxSize, seeds, pad)
   const { width, height, top, ground, reach, walled } = tr
   const unitsPerPx = 1 / tr.scale
 
@@ -236,16 +244,17 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
     }
   }
   return {
-    width, height, rgba, bounds: tr.bounds, scale: tr.scale, floors, triangles,
+    width, height, rgba, bounds: tr.bounds, scale: tr.scale, floors, triangles, pad,
     reachable: anyReach && drawnGround ? reachedGround / drawnGround : 0,
     ink,
+    reach: anyReach ? reach : Uint8Array.from(top, h => (h === Infinity ? 0 : 1)),
   }
 }
 
 const PAD = 8
 
 /** Rasterises the floors and walls over `b` at up to `maxSize` pixels, and grows the reachable ground from `seeds`. */
-function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: number, seeds: Seed[]): Trace {
+function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: number, seeds: Seed[], PAD = 8): Trace {
   const v = col.vertices, ix = col.indices
   const triangles = kind.length
   const spanX = b.maxX - b.minX, spanZ = b.maxZ - b.minZ

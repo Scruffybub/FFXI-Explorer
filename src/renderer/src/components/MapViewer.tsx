@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseMinimapDat, parseZoneCollision, type ParsedCollision } from '../lib/ffxi-dat'
 import { drawZoneMap, type MapStyle, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
+import { alignToGameMap, gameLandMask, type Alignment } from '../lib/mapAlign'
 import { npcStations } from '../lib/npcStations'
 import { mobSpawns } from '../lib/mobSpawns'
 
@@ -79,6 +80,8 @@ type LoadState =
   | { status: 'ready'; pages: MapPage[] }
   | { status: 'error'; message: string }
 
+const CENSUS = new URLSearchParams(window.location.search).has('census')
+
 /** Fit scales to the viewport; the fixed steps are for reading fine labels. */
 type Zoom = 'fit' | 1 | 2
 
@@ -86,7 +89,7 @@ type Zoom = 'fit' | 1 | 2
 type Drawn =
   | { status: 'idle' }
   | { status: 'drawing' }
-  | { status: 'ready'; map: ZoneMap; page: DrawnPage; style: MapStyle }
+  | { status: 'ready'; map: ZoneMap; page: DrawnPage; style: MapStyle; align: Alignment | null; alignNote: string }
   | { status: 'error'; message: string }
 
 export default function MapViewer({
@@ -126,8 +129,25 @@ export default function MapViewer({
       if (!col) throw new Error('This zone has no collision data to draw from.')
       // Let the "Drawing" state paint before the work blocks the thread.
       await new Promise(r => setTimeout(r, 30))
-      const map = drawZoneMap(col, { style: st, seeds: walkableSeeds(zone.id) })
-      setDrawn({ status: 'ready', map, page: composeMapPage(map, { style: st, title: zone.name }), style: st })
+      const seeds = walkableSeeds(zone.id)
+      let map = drawZoneMap(col, { style: st, seeds })
+      // Line the grid up with the game's own map (its first page), when it has
+      // one and the shapes fit (lib/mapAlign); else the page keeps its own grid.
+      let align: Alignment | null = null, alignNote = 'own grid (no game map to match)'
+      const game = load.status === 'ready' ? load.pages.find(p => p.pageNo === 0) ?? load.pages[0] : null
+      if (game) {
+        align = alignToGameMap(map, game)
+        if (CENSUS) Object.assign(window, { __mapAlignRaw: align })
+        if (align && align.ok) {
+          map = drawZoneMap(col, { style: st, seeds, frame: align.frame })
+          alignNote = `grid matches the game's map (${align.method === 'land' ? 'land' : 'outlines'}, ${Math.round(align.fit * 100)}% fit)`
+        } else {
+          alignNote = `own grid (the game's map didn't fit: ${align ? Math.round(align.fit * 100) : 0}%)`
+          align = null
+        }
+      }
+      if (CENSUS) Object.assign(window, { __mapAlign: { align, map, game, land: game ? gameLandMask(game) : null } })
+      setDrawn({ status: 'ready', map, page: composeMapPage(map, { style: st, title: zone.name }), style: st, align, alignNote })
     } catch (err) {
       setDrawn({ status: 'error', message: err instanceof Error ? err.message : String(err) })
     }
@@ -318,7 +338,7 @@ export default function MapViewer({
           <strong>{current.name}</strong>
           <span>
             {current.width}×{current.height} · {current.path}
-            {drawnMap ? ` · ${drawnMap.floors.toLocaleString()} floor triangles of ${drawnMap.triangles.toLocaleString()} · ${Math.round(drawnMap.reachable * 100)}% of the ground reachable · ${drawnMap.scale.toFixed(2)} px per unit` : ''}
+            {drawnMap && drawn.status === 'ready' ? ` · ${drawn.alignNote} · ${Math.round(drawnMap.reachable * 100)}% of the ground reachable · ${drawnMap.scale.toFixed(2)} px per unit` : ''}
             {!showDrawn && pages.length > 1 ? ` · page ${page + 1} of ${pages.length}` : ''}
           </span>
         </div>
