@@ -875,6 +875,25 @@ export function parseZoneFile(
   }
 }
 
+/**
+ * Only the collision from a zone file (every MZB block's, merged), without
+ * the meshes, textures and effects parseZoneFile builds: what the map maker
+ * draws from.
+ */
+export function parseZoneCollision(buffer: ArrayBuffer): ParsedCollision | null {
+  const reader = new DatReader(buffer)
+  const parts: ParsedCollision[] = []
+  for (const block of parseBlockChain(reader).filter(b => b.type === BLOCK_MZB)) {
+    const len = block.dataLength - BLOCK_PADDING
+    if (len <= 0) continue
+    try {
+      const part = parseMzbCollision(decodeMzb(new Uint8Array(buffer, block.dataOffset + BLOCK_PADDING, len)))
+      if (part) parts.push(part)
+    } catch { /* a block that will not parse costs only itself */ }
+  }
+  return mergeCollision(parts)
+}
+
 /** Concatenate collision from every MZB block in the file, rebasing indices. */
 function mergeCollision(parts: ParsedCollision[]): ParsedCollision | null {
   if (parts.length === 0) return null
@@ -890,6 +909,7 @@ function mergeCollision(parts: ParsedCollision[]): ParsedCollision | null {
   const indexFlags = new Uint8Array(faceCount)
   const waterHeight = new Float32Array(faceCount)
   const terrain = new Uint8Array(faceCount)
+  const normalY = new Float32Array(faceCount)
 
   let vOff = 0, iOff = 0, fOff = 0
   for (const part of parts) {
@@ -901,12 +921,13 @@ function mergeCollision(parts: ParsedCollision[]): ParsedCollision | null {
     indexFlags.set(part.indexFlags, fOff)
     waterHeight.set(part.waterHeight, fOff)
     terrain.set(part.terrain, fOff)
+    if (part.normalY) normalY.set(part.normalY, fOff)
     vOff += part.vertices.length
     iOff += part.indices.length
     fOff += part.faceFlags.length
   }
 
-  return { vertices, indices, faceFlags, indexFlags, waterHeight, terrain }
+  return { vertices, indices, faceFlags, indexFlags, waterHeight, terrain, normalY }
 }
 
 /**

@@ -84,6 +84,13 @@ export interface ParsedCollision {
    * collision object carries none. See WATER_HEIGHT_OFFSET.
    */
   waterHeight: Float32Array
+  /**
+   * Per-triangle normal, Y only (raw DAT space, Y down, so a floor is
+   * negative), from the triangle's own normal index through the object's
+   * 3x3. The map maker tells floors from ceilings by it. Absent from merged
+   * data built before it was read.
+   */
+  normalY?: Float32Array
 }
 
 /**
@@ -138,6 +145,7 @@ export function parseMzbCollision(data: Uint8Array): ParsedCollision | null {
   const indexFlags: number[] = []
   const waterHeight: number[] = []
   const terrain: number[] = []
+  const normalY: number[] = []
   const seen = new Set<number>()
   const hasWaterField = data[3] >= WATER_HEIGHT_MIN_VERSION
 
@@ -216,6 +224,14 @@ export function parseMzbCollision(data: Uint8Array): ParsedCollision | null {
       )
       waterHeight.push(water)
       terrain.push((raw0 >> 15) | ((raw1 >> 15) << 1) | ((raw2 >> 15) << 2) | ((raw3 >> 15) << 3))
+      const n = raw3 & 0x3fff
+      const nOff = normsOff + n * 12
+      if (nOff + 12 <= trisOff) {
+        const nx = f32(nOff), ny = f32(nOff + 4), nz = f32(nOff + 8)
+        const tx = m[0] * nx + m[4] * ny + m[8] * nz, ty = m[1] * nx + m[5] * ny + m[9] * nz, tz = m[2] * nx + m[6] * ny + m[10] * nz
+        const len = Math.hypot(tx, ty, tz)
+        normalY.push(len > 0 ? ty / len : 0)
+      } else normalY.push(0)
     }
   }
 
@@ -281,5 +297,6 @@ export function parseMzbCollision(data: Uint8Array): ParsedCollision | null {
     indexFlags: new Uint8Array(indexFlags),
     waterHeight: new Float32Array(waterHeight),
     terrain: new Uint8Array(terrain),
+    normalY: new Float32Array(normalY),
   }
 }

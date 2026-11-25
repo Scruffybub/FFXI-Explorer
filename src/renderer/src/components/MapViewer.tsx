@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { parseMinimapDat } from '../lib/ffxi-dat'
+import { parseMinimapDat, parseZoneCollision, type ParsedCollision } from '../lib/ffxi-dat'
+import { drawZoneMap, type MapStyle, type ZoneMap } from '../lib/mapMaker'
+import { npcStations } from '../lib/npcStations'
+import { mobSpawns } from '../lib/mobSpawns'
+
+/** Places known to be walkable, for the map maker's reachable ground: NPC posts and monster spawn areas (raw DAT x, y, z). */
+function walkableSeeds(zoneId: number): [number, number, number][] {
+  const out: [number, number, number][] = []
+  for (const s of npcStations(zoneId)) out.push([s[1], s[2], s[3]])
+  const mobs = mobSpawns(zoneId)
+  for (const r of mobs.r) for (let i = 0; i + 2 < r.length; i += 3) out.push([r[i], r[i + 1], r[i + 2]])
+  for (const m of mobs.m) if (Array.isArray(m[2])) out.push([m[2][0], m[2][1], m[2][2]])
+  return out
+}
 import type { ZoneEntry } from '../lib/zoneList'
 
 /**
@@ -68,6 +81,13 @@ type LoadState =
 /** Fit scales to the viewport; the fixed steps are for reading fine labels. */
 type Zoom = 'fit' | 1 | 2
 
+/** The map maker's plan of the zone (lib/mapMaker), drawn on request. */
+type Drawn =
+  | { status: 'idle' }
+  | { status: 'drawing' }
+  | { status: 'ready'; map: ZoneMap; style: MapStyle }
+  | { status: 'error'; message: string }
+
 export default function MapViewer({
   ffxiPath, zone, uiHidden,
 }: {
@@ -79,6 +99,37 @@ export default function MapViewer({
   const [page, setPage] = useState(0)
   const [zoom, setZoom] = useState<Zoom>('fit')
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const [drawn, setDrawn] = useState<Drawn>({ status: 'idle' })
+  const [showDrawn, setShowDrawn] = useState(false)
+  const [style, setStyle] = useState<MapStyle>('clean')
+  // The zone's collision, read once a zone: restyling redraws from it.
+  const collision = useRef<{ zoneId: number; col: ParsedCollision | null } | null>(null)
+
+  useEffect(() => {
+    setDrawn({ status: 'idle' })
+    setShowDrawn(false)
+  }, [zone])
+
+  /** Draws the plan from the zone's collision (lib/mapMaker). */
+  const draw = async (st: MapStyle) => {
+    if (!zone) return
+    setStyle(st)
+    setShowDrawn(true)
+    setDrawn({ status: 'drawing' })
+    try {
+      let col = collision.current?.zoneId === zone.id ? collision.current.col : undefined
+      if (col === undefined) {
+        col = parseZoneCollision(await window.ffxi.readDat(ffxiPath, zone.modelPath))
+        collision.current = { zoneId: zone.id, col }
+      }
+      if (!col) throw new Error('This zone has no collision data to draw from.')
+      // Let the "Drawing" state paint before the work blocks the thread.
+      await new Promise(r => setTimeout(r, 30))
+      setDrawn({ status: 'ready', map: drawZoneMap(col, { style: st, seeds: walkableSeeds(zone.id) }), style: st })
+    } catch (err) {
+      setDrawn({ status: 'error', message: err instanceof Error ? err.message : String(err) })
+    }
+  }
 
   useEffect(() => {
     if (!zone) { setLoad({ status: 'idle' }); return }
@@ -136,7 +187,12 @@ export default function MapViewer({
     return () => { cancelled = true }
   }, [ffxiPath, zone])
 
-  const current = load.status === 'ready' ? load.pages[Math.min(page, load.pages.length - 1)] : null
+  const gamePage = load.status === 'ready' ? load.pages[Math.min(page, load.pages.length - 1)] : null
+  const drawnMap = showDrawn && drawn.status === 'ready' ? drawn.map : null
+  // What the canvas shows: the drawn plan, or the game's page.
+  const current = drawnMap
+    ? { name: 'Drawn from zone data (' + style + ')', path: zone?.modelPath ?? '', width: drawnMap.width, height: drawnMap.height, rgba: drawnMap.rgba }
+    : showDrawn ? null : gamePage
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -151,7 +207,7 @@ export default function MapViewer({
     const image = ctx.createImageData(current.width, current.height)
     image.data.set(current.rgba)
     ctx.putImageData(image, 0, 0)
-  }, [current])
+  }, [current?.rgba, current?.width, current?.height])
 
   const savePng = async () => {
     const canvas = canvasRef.current
@@ -181,31 +237,47 @@ export default function MapViewer({
     return <div className="placeholder"><div className="spinner" /><p>Reading {zone.name}…</p></div>
   }
 
-  if (load.status === 'error') {
+  if (load.status === 'error' && !showDrawn) {
     return (
       <div className="placeholder">
         <h2>No map for {zone.name}</h2>
         <p className="error-text">{load.message}</p>
+        <button onClick={() => draw(style)}>Draw one from the zone</button>
       </div>
     )
   }
 
-  if (load.status !== 'ready' || !current) {
+  if (showDrawn && drawn.status === 'drawing') {
+    return <div className="placeholder"><div className="spinner" /><p>Drawing {zone.name} from its collision data…</p></div>
+  }
+
+  if (showDrawn && drawn.status === 'error') {
+    return (
+      <div className="placeholder">
+        <h2>Could not draw {zone.name}</h2>
+        <p className="error-text">{drawn.message}</p>
+        <button onClick={() => setShowDrawn(false)}>Back</button>
+      </div>
+    )
+  }
+
+  if (!current) {
     return <div className="placeholder"><h2>Select a zone</h2></div>
   }
+  const pages = load.status === 'ready' ? load.pages : []
 
   return (
     <div className="map-view">
       {!uiHidden && (
         <div className="map-bar">
           <strong>{zone.name}</strong>
-          {load.pages.length > 1 && (
+          {(pages.length > 1 || showDrawn) && (
             <span className="map-pages">
-              {load.pages.map((p, i) => (
+              {pages.map((p, i) => (
                 <button
                   key={p.name}
-                  className={i === page ? 'active' : ''}
-                  onClick={() => setPage(i)}
+                  className={i === page && !showDrawn ? 'active' : ''}
+                  onClick={() => { setPage(i); setShowDrawn(false) }}
                   title={`${p.name} — ${p.path}`}
                 >
                   {pageLabel(p, i)}
@@ -219,6 +291,10 @@ export default function MapViewer({
                 {z === 'fit' ? 'Fit' : `${z * 100}%`}
               </button>
             ))}
+          </span>
+          <span className="map-pages" title="Draw a plan of the zone from its collision data: the ground you can walk on, coloured by ground type, with walls, cliffs and ledges inked.">
+            <button className={showDrawn && style === 'clean' ? 'active' : ''} onClick={() => draw('clean')}>Draw: clean</button>
+            <button className={showDrawn && style === 'parchment' ? 'active' : ''} onClick={() => draw('parchment')}>Draw: parchment</button>
           </span>
           <button className="map-save" onClick={savePng}>Save PNG</button>
         </div>
@@ -239,7 +315,8 @@ export default function MapViewer({
           <strong>{current.name}</strong>
           <span>
             {current.width}×{current.height} · {current.path}
-            {load.pages.length > 1 ? ` · page ${page + 1} of ${load.pages.length}` : ''}
+            {drawnMap ? ` · ${drawnMap.floors.toLocaleString()} floor triangles of ${drawnMap.triangles.toLocaleString()} · ${Math.round(drawnMap.reachable * 100)}% of the ground reachable · ${drawnMap.scale.toFixed(2)} px per unit` : ''}
+            {!showDrawn && pages.length > 1 ? ` · page ${page + 1} of ${pages.length}` : ''}
           </span>
         </div>
       )}

@@ -1027,6 +1027,28 @@ Measured in West Ronfaure: 9.9% of the view changes, dark pixels 0.78% → 0.26%
 no holes. **Unchecked in motion** — §4c's last blended-overlay attempt made
 geometry pop while flying, and this also blends without depth writes.
 
+**Back faces — 2026-11-09 (Scene → Hide back faces, beta, off).** The
+rule's third part, never built: without render state 0x2000 the game culls
+back faces. Everything had been DoubleSide. Measured: the DAT's front is
+three's **back** (in West Ronfaure culling BackSide-only changes 19 pixels
+of the default view, FrontSide-only 305,000; 99% of triangles wind against
+their stored normals in zones 100, 230, 238). So the setting draws one-sided
+meshes as THREE.BackSide; 0x2000 meshes and town interiors (zoneRooms marks
+them `room`: merged, their inward walls stand in for the buildings from
+outside, and culled they opened holes into Bastok's shops) stay two-sided.
+Seen: a camera behind or inside a wall (San d'Oria, Castle Zvahl Keep) now
+sees through it to the street or hall beyond; Ronfaure's grass and trees
+(`_ron_k01`, `_ron_w04_m`: cutouts without 0x2000) are unchanged from four
+sides, so they're built double-faced. **Why it is off:** about 1% of
+triangles wind with their normals, inside otherwise normal meshes, and they
+vanish: Windurst Waters' bridge-awning chevrons are cut in half and its far
+framework goes (backfaces-windurst-awning.png in the repo root, untracked).
+Half-chevrons would have been noticed, so the game probably draws them; how
+it decides is unknown (a per-triangle flag? a cull mode elsewhere?). Whole
+meshes wound backwards are rare (6 of 5,934 placements in West Ronfaure:
+san_tower, kake_2; none mirrored). Pixel-identical to before when off.
+`?cull=front|back` forces it for comparisons.
+
 **What it does not change:** the Gustaberg arch's two black boxes (0.008
 difference) — under the rule they are ordinary opaque meshes, so the game
 draws them solid too. They may be real geometry (lantern housings?). Check in
@@ -3558,6 +3580,54 @@ rather than solved.
       - Create, edit and remove terrain, possibly from terrain templates.
       - Texture placement and/or a texture painter.
       - Add weather.
+  - **Map maker and zone maker: decisions, 2026-11-24 (Ryan).**
+    - **Map maker first.** Uses: image to share, print/poster, in-app
+      navigation and annotated guide maps (all four). Looks: **both**
+      parchment and clean, switchable. Tested first on an open field and a
+      town (West Ronfaure, Bastok Markets: both have game maps to compare).
+    - **Zone maker:** starts by editing existing zones (a layout saved on
+      top of the original). Ryan wants game-loadable files **eventually**:
+      fine for his own use, but such files contain Square Enix's assets, so
+      they can never go in the public repo or a release. Treat as a late,
+      private stage.
+    - **Map maker stages (proposed):** 1 a draft plan traced from the
+      collision data, PNG out; 2 the looks (paper, ink, grid letters,
+      compass, banner); 3 an edit layer saved beside the map (walls,
+      labels, markers, routes), so regenerating never loses edits; 4 the map
+      beside the 3D view with your position, click to jump; 5 print sizes.
+    - **Stage 1 built 2026-11-24 (uncommitted):** Models -> Maps -> **Draw:
+      clean / Draw: parchment** (also offered for zones with no game map).
+      `lib/mapMaker.ts` `drawZoneMap`, from `parseZoneCollision` (new in
+      ZoneFile.ts: the MZB collision alone, no meshes). CollisionParser now
+      keeps each triangle's own normal Y (`normalY`, through the object's
+      3x3), which tells floors (< -0.5, DAT Y down) from ceilings.
+      - Per pixel: the topmost floor's height, ground type (terrain: path,
+        grass, sand, snow, stone, metal, wood, shallow/deep water) and
+        steepness (normal Y > -0.8 = too steep to walk).
+      - Walls (|normal Y| <= 0.35) traced along their edges' footprint,
+        keeping the highest top and lowest bottom over each pixel; a wall
+        blocks where it stands across a body (feet to 2 units up). Tree
+        trunks are walls, so trees come out as dots.
+      - **Reachable ground** grows from NPC posts and monster spawn
+        regions/spots (raw DAT x, y, z, the same space as collision),
+        between neighbours within max(1, 1.2/scale) units, never onto steep
+        ground or through a wall. Without the wall and steepness rules it
+        crossed Ronfaure's ridges into the out-of-bounds ground behind them.
+        West Ronfaure 61% of its floor reachable, Bastok Markets 27%.
+      - The page frames the reachable ground plus 30 units (a 768-pixel
+        trace finds it, then a 2048-pixel trace of that area); unreachable
+        ground fades into the paper over those 30 units.
+      - Ink: the edge of the reachable ground, drops over 4 units inside it
+        (1.5 scribbled every rock slope), and walls in it. Hill shading
+        from the north-west.
+      - **North is up** (DAT +z): checked by eye against the game's maps of
+        both test zones (Knightwell pond, the San d'Oria gate, East Ronfaure
+        exits; Firewater Circle, the West Gate street, the Mines passage).
+      - Known: one page per zone (stacked floors: the top one hides the
+        lower); parchment paths barely show (stage 2); edges are one pixel.
+      - Samples (untracked, *.png is gitignored): mapmaker-bastok-markets-
+        clean.png, mapmaker-west-ronfaure-clean.png, -parchment.png in the
+        repo root.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
