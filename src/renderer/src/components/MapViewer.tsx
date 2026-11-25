@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseMinimapDat, parseZoneCollision, type ParsedCollision } from '../lib/ffxi-dat'
 import { drawZoneMap, type MapStyle, type ZoneMap } from '../lib/mapMaker'
+import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { npcStations } from '../lib/npcStations'
 import { mobSpawns } from '../lib/mobSpawns'
 
@@ -85,7 +86,7 @@ type Zoom = 'fit' | 1 | 2
 type Drawn =
   | { status: 'idle' }
   | { status: 'drawing' }
-  | { status: 'ready'; map: ZoneMap; style: MapStyle }
+  | { status: 'ready'; map: ZoneMap; page: DrawnPage; style: MapStyle }
   | { status: 'error'; message: string }
 
 export default function MapViewer({
@@ -125,7 +126,8 @@ export default function MapViewer({
       if (!col) throw new Error('This zone has no collision data to draw from.')
       // Let the "Drawing" state paint before the work blocks the thread.
       await new Promise(r => setTimeout(r, 30))
-      setDrawn({ status: 'ready', map: drawZoneMap(col, { style: st, seeds: walkableSeeds(zone.id) }), style: st })
+      const map = drawZoneMap(col, { style: st, seeds: walkableSeeds(zone.id) })
+      setDrawn({ status: 'ready', map, page: composeMapPage(map, { style: st, title: zone.name }), style: st })
     } catch (err) {
       setDrawn({ status: 'error', message: err instanceof Error ? err.message : String(err) })
     }
@@ -190,8 +192,9 @@ export default function MapViewer({
   const gamePage = load.status === 'ready' ? load.pages[Math.min(page, load.pages.length - 1)] : null
   const drawnMap = showDrawn && drawn.status === 'ready' ? drawn.map : null
   // What the canvas shows: the drawn plan, or the game's page.
-  const current = drawnMap
-    ? { name: 'Drawn from zone data (' + style + ')', path: zone?.modelPath ?? '', width: drawnMap.width, height: drawnMap.height, rgba: drawnMap.rgba }
+  const drawnPage = showDrawn && drawn.status === 'ready' ? drawn.page : null
+  const current = drawnMap && drawnPage
+    ? { name: 'Drawn from zone data (' + style + ')', path: zone?.modelPath ?? '', width: drawnPage.width, height: drawnPage.height, rgba: drawnPage.rgba }
     : showDrawn ? null : gamePage
 
   useEffect(() => {

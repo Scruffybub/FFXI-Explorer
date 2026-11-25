@@ -45,6 +45,8 @@ export interface ZoneMap {
   triangles: number
   /** Share of the drawn ground that is reachable (0 when no seeds landed). */
   reachable: number
+  /** 1 where ink was drawn: the page step (mapPage) thickens and colours it. */
+  ink: Uint8Array
 }
 
 /** How upright a triangle must be to count as floor: about 60 degrees of slope at most. */
@@ -90,7 +92,7 @@ const PALETTES: Record<MapStyle, { paper: RGB; ink: RGB; high: RGB; ground: RGB[
     high: [200, 184, 140],
     ground: [
       [232, 220, 180], // 0 none
-      [236, 222, 182], // 1 path
+      [206, 178, 124], // 1 path (darker than the ground, so roads read)
       [228, 220, 176], // 2 grass
       [240, 226, 186], // 3 sand
       [242, 236, 210], // 4 snow
@@ -194,6 +196,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
 
   const pal = PALETTES[style]
   const rgba = new Uint8ClampedArray(width * height * 4)
+  const ink = new Uint8Array(width * height)
   let drawnGround = 0, reachedGround = 0
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -216,7 +219,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
             const j = ny * width + nx, hn = top[j]
             if (hn === Infinity || !isReached(j) || Math.abs(hn - h) > LEDGE + unitsPerPx) edge = true
           }
-          if (edge) c = pal.ink
+          if (edge) { c = pal.ink; ink[i] = 1 }
           else {
             const base = pal.ground[ground[i]] ?? pal.ground[0]
             const k = 1 + lit * pal.shade
@@ -235,6 +238,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
   return {
     width, height, rgba, bounds: tr.bounds, scale: tr.scale, floors, triangles,
     reachable: anyReach && drawnGround ? reachedGround / drawnGround : 0,
+    ink,
   }
 }
 

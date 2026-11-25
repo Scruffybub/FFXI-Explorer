@@ -3628,6 +3628,16 @@ rather than solved.
       - Samples (untracked, *.png is gitignored): mapmaker-bastok-markets-
         clean.png, mapmaker-west-ronfaure-clean.png, -parchment.png in the
         repo root.
+    - **Stage 2 built 2026-11-24 (uncommitted):** `lib/mapPage.ts` `composeMapPage`
+      sets the trace on a finished page. Parchment: mottled paper (3-octave
+      value noise) darkening to a ragged edge, brown ink thickened (one pixel
+      per ~900 of page), a ribbon banner with the name, an eight-point compass
+      rose, darker tan roads. Clean: white page, frame, plain title, north
+      arrow, scale bar in yalms. Both: a 15 x 15 grid, A-O across and 1-15
+      down in the margin. The grid is the page's own, not the game's (its
+      per-zone map scale and offset aren't read yet). Banner and compass go
+      in the two corners holding the least map. `drawZoneMap` now returns its
+      ink mask (`ink`).
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
