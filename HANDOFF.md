@@ -3676,6 +3676,36 @@ rather than solved.
       - Not covered: dungeons (one game page per floor; drawn maps are one
         page), zones without a game map (own grid). Census:
         window.__mapAlign {align, map, game, land}, __mapAlignRaw.
+    - **Stage 3, the edit layer, 2026-11-24 (uncommitted).** Ryan chose all
+      four tools, auto-save plus export, drawn maps only (not over the
+      game's pages, though alignment would allow it later).
+      - `lib/mapEdits.ts`: labels {x, z, text}, markers {x, z, kind, note}
+        (note, NM spawn, NPC, exit, chest, home point), routes {points},
+        ink {mode draw/erase, points}, all in world units (DAT x, z) so
+        they survive redraws, restyles and reframing. `applyInkEdits` changes
+        the drawn map before composing (draw sets ink; erase clears it and
+        paints the average un-inked colour round the stroke);
+        `drawEditOverlay` draws labels (italic serif / semibold sans with a
+        paper halo), markers (vector glyphs, note beside), routes (dashed,
+        arrowheads per leg and at the end), the selection and drafts.
+      - `components/MapEditor.tsx`: `useMapEdits` (load per zone, save 400 ms
+        after a change, undo stack of 200; a drag is one step via
+        update(fn, record=false) after the first move), `MapEditToolbar`,
+        `MapEditOverlay` (a canvas over the map canvas in page pixels; the
+        ink stroke lives in a ref so fast moves all count; a floating input
+        for labels and notes). Keys: Delete/Backspace removes the
+        selection, Ctrl+Z undoes, Enter finishes a route, Esc cancels.
+      - Saving: main process `mapEdits:load/save/import`,
+        userData/map-edits/<zone>.json (no game data). Export through the
+        existing saveFile; Save PNG merges the overlay into the image.
+      - MapViewer composes the page in an effect on [drawn, edits.ink], so
+        only ink fixes re-compose (parchment noise is the slow part).
+      - Tested in the app with synthetic mouse/keyboard events: label,
+        NM marker with note, three-point route, wall stroke, erase stroke,
+        reload (edits came back from disk), drag a label, Undo (the drag
+        reverted in one step). Not tested: Export/Import and Save PNG (they
+        open file dialogs). Test cleanup: remove userData/map-edits (it did
+        not exist before).
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

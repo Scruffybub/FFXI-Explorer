@@ -268,6 +268,34 @@ app.whenReady().then(() => {
     return result.filePath
   })
 
+  // ── Map edits (Models -> Maps, the edit layer) ──────────────────────────
+  // One JSON file per zone in the app's data folder, saved as you edit. Only
+  // the user's own labels, markers, routes and ink in world positions: no
+  // game data. Import reads a file the user picks (an export).
+  const editsPath = (zoneId: number) => join(app.getPath('userData'), 'map-edits', `${Math.trunc(Number(zoneId)) || 0}.json`)
+  ipcMain.handle('mapEdits:load', async (_evt, zoneId: number) => {
+    try { return await fs.readFile(editsPath(zoneId), 'utf-8') } catch { return null }
+  })
+  ipcMain.handle('mapEdits:save', async (_evt, zoneId: number, text: string) => {
+    const path = editsPath(zoneId)
+    await fs.mkdir(join(path, '..'), { recursive: true })
+    await fs.writeFile(path, String(text), 'utf-8')
+    return true
+  })
+  ipcMain.handle('mapEdits:import', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import map edits',
+      defaultPath: app.getPath('documents'),
+      filters: [{ name: 'Map edits', extensions: ['json'] }],
+      properties: ['openFile'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    const stat = await fs.stat(result.filePaths[0])
+    if (stat.size > 5_000_000) return null
+    return fs.readFile(result.filePaths[0], 'utf-8')
+  })
+
   // ── Updates ────────────────────────────────────────────────────────────
   // The renderer decides *whether* to check — the preference lives with the
   // rest of its settings — and the main process does the network work.

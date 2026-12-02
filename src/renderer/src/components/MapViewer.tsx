@@ -3,6 +3,8 @@ import { parseMinimapDat, parseZoneCollision, type ParsedCollision } from '../li
 import { drawZoneMap, type MapStyle, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { alignToGameMap, gameLandMask, type Alignment } from '../lib/mapAlign'
+import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
+import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
 import { npcStations } from '../lib/npcStations'
 import { mobSpawns } from '../lib/mobSpawns'
 
@@ -89,7 +91,7 @@ type Zoom = 'fit' | 1 | 2
 type Drawn =
   | { status: 'idle' }
   | { status: 'drawing' }
-  | { status: 'ready'; map: ZoneMap; page: DrawnPage; style: MapStyle; align: Alignment | null; alignNote: string }
+  | { status: 'ready'; map: ZoneMap; style: MapStyle; align: Alignment | null; alignNote: string }
   | { status: 'error'; message: string }
 
 export default function MapViewer({
@@ -103,6 +105,13 @@ export default function MapViewer({
   const [page, setPage] = useState(0)
   const [zoom, setZoom] = useState<Zoom>('fit')
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const [canvasEl, setCanvasEl] = useState<HTMLCanvasElement | null>(null)
+  // The edit layer (stage 3): the zone's own labels, markers, routes and ink.
+  const { edits, update, undo } = useMapEdits(zone?.id ?? null)
+  const [tool, setTool] = useState<EditTool>('select')
+  const [kind, setKind] = useState<MarkerKind>('note')
+  const [selected, setSelected] = useState<string | null>(null)
+  const [composed, setComposed] = useState<DrawnPage | null>(null)
   const [drawn, setDrawn] = useState<Drawn>({ status: 'idle' })
   const [showDrawn, setShowDrawn] = useState(false)
   const [style, setStyle] = useState<MapStyle>('clean')
@@ -147,7 +156,7 @@ export default function MapViewer({
         }
       }
       if (CENSUS) Object.assign(window, { __mapAlign: { align, map, game, land: game ? gameLandMask(game) : null } })
-      setDrawn({ status: 'ready', map, page: composeMapPage(map, { style: st, title: zone.name }), style: st, align, alignNote })
+      setDrawn({ status: 'ready', map, style: st, align, alignNote })
     } catch (err) {
       setDrawn({ status: 'error', message: err instanceof Error ? err.message : String(err) })
     }
@@ -209,10 +218,36 @@ export default function MapViewer({
     return () => { cancelled = true }
   }, [ffxiPath, zone])
 
+  // The page: the drawn map with its ink fixes, composed again when they change.
+  useEffect(() => {
+    if (drawn.status !== 'ready' || !zone) { setComposed(null); return }
+    const t = window.setTimeout(() => setComposed(composeMapPage(applyInkEdits(drawn.map, edits), { style: drawn.style, title: zone.name })), 0)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawn, edits.ink, zone])
+
   const gamePage = load.status === 'ready' ? load.pages[Math.min(page, load.pages.length - 1)] : null
   const drawnMap = showDrawn && drawn.status === 'ready' ? drawn.map : null
   // What the canvas shows: the drawn plan, or the game's page.
-  const drawnPage = showDrawn && drawn.status === 'ready' ? drawn.page : null
+  const drawnPage = showDrawn && drawn.status === 'ready' ? composed : null
+  const frame: PageFrame | null = useMemo(() => (drawnMap && drawnPage ? { map: drawnMap, margin: drawnPage.margin } : null), [drawnMap, drawnPage])
+
+  // Delete removes the selection, Ctrl+Z undoes (not while typing).
+  useEffect(() => {
+    if (!frame) return
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement | null)?.tagName === 'INPUT'
+      if (typing) return
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selected) {
+        const id = selected
+        update(ed => ({ ...ed, labels: ed.labels.filter(l => l.id !== id), markers: ed.markers.filter(m => m.id !== id), routes: ed.routes.filter(r => r.id !== id) }))
+        setSelected(null)
+      }
+      if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); undo() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [frame, selected, update, undo])
   const current = drawnMap && drawnPage
     ? { name: 'Drawn from zone data (' + style + ')', path: zone?.modelPath ?? '', width: drawnPage.width, height: drawnPage.height, rgba: drawnPage.rgba }
     : showDrawn ? null : gamePage
@@ -236,7 +271,34 @@ export default function MapViewer({
     const canvas = canvasRef.current
     if (!canvas || !current || !zone) return
     const safe = `${zone.name.replace(/[^\w-]+/g, '-')}-${current.name.replace(/[^\w-]+/g, '-')}.png`
-    await window.ffxi.saveScreenshot(canvas.toDataURL('image/png'), safe)
+    let out = canvas
+    // A drawn map is saved with its labels, markers and routes on it.
+    if (frame && drawn.status === 'ready') {
+      out = document.createElement('canvas')
+      out.width = canvas.width
+      out.height = canvas.height
+      const ctx = out.getContext('2d')!
+      ctx.drawImage(canvas, 0, 0)
+      drawEditOverlay(ctx, frame, edits, drawn.style, Math.max(canvas.width, canvas.height))
+    }
+    await window.ffxi.saveScreenshot(out.toDataURL('image/png'), safe)
+  }
+
+  const exportEdits = async () => {
+    if (!zone) return
+    const bytes = new TextEncoder().encode(JSON.stringify(edits, null, 1))
+    await window.ffxi.saveFile(bytes.buffer as ArrayBuffer, `${zone.name.replace(/[^\w-]+/g, '-')}-map-edits.json`, 'Map edits', 'json')
+  }
+  const importEdits = async () => {
+    if (!zone) return
+    const text = await window.ffxi.importMapEdits()
+    if (!text) return
+    const parsed = parseEdits(text, zone.id)
+    update(() => ({ ...parsed, zone: zone.id }))
+  }
+  const clearEdits = () => {
+    if (!zone) return
+    if (window.confirm(`Remove every label, marker, route and ink fix on ${zone.name}?`)) update(() => emptyEdits(zone.id))
   }
 
   /**
@@ -323,9 +385,29 @@ export default function MapViewer({
         </div>
       )}
 
+      {!uiHidden && frame && (
+        <MapEditToolbar
+          tool={tool} setTool={setTool} kind={kind} setKind={setKind} selected={selected}
+          onDelete={() => {
+            const id = selected
+            if (!id) return
+            update(ed => ({ ...ed, labels: ed.labels.filter(l => l.id !== id), markers: ed.markers.filter(m => m.id !== id), routes: ed.routes.filter(r => r.id !== id) }))
+            setSelected(null)
+          }}
+          onUndo={undo} onExport={exportEdits} onImport={importEdits} onClear={clearEdits}
+          counts={`${edits.labels.length} labels · ${edits.markers.length} markers · ${edits.routes.length} routes · ${edits.ink.length} ink fixes`}
+        />
+      )}
+
       <div className={`map-canvas-wrap ${zoom === 'fit' ? 'fit' : 'scroll'}`}>
+        {frame && drawn.status === 'ready' && (
+          <MapEditOverlay
+            base={canvasEl} frame={frame} edits={edits} update={update} style={drawn.style}
+            tool={tool} kind={kind} selected={selected} setSelected={setSelected}
+          />
+        )}
         <canvas
-          ref={canvasRef}
+          ref={el => { canvasRef.current = el; if (el !== canvasEl) setCanvasEl(el) }}
           className="map-canvas"
           style={zoom === 'fit'
             ? undefined

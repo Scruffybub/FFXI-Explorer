@@ -47,6 +47,12 @@ const api = {
   saveFile: (bytes: ArrayBuffer, suggestedName: string, kind: string, extension: string): Promise<string | null> =>
     ipcRenderer.invoke('window:saveFile', new Uint8Array(bytes), suggestedName, kind, extension),
 
+  /** The map edit layer's saved edits for a zone (JSON text), or null. */
+  loadMapEdits: (zoneId: number): Promise<string | null> => ipcRenderer.invoke('mapEdits:load', zoneId),
+  saveMapEdits: (zoneId: number, text: string): Promise<boolean> => ipcRenderer.invoke('mapEdits:save', zoneId, text),
+  /** Opens a file dialog for an exported edits file; its text, or null if cancelled. */
+  importMapEdits: (): Promise<string | null> => ipcRenderer.invoke('mapEdits:import'),
+
   version: (): Promise<string> => ipcRenderer.invoke('app:version'),
 
   /** Graphics card preference: the one this launch uses, and the saved one. */

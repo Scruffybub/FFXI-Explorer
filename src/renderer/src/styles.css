@@ -369,7 +369,14 @@ select {
 .map-bar button:hover { color: var(--text); }
 .map-bar button.active { background: var(--accent-dim); color: var(--text); border-color: var(--accent-dim); }
 
-.map-canvas-wrap { flex: 1; min-height: 0; display: flex; background: #05070a; }
+.map-canvas-wrap { flex: 1; min-height: 0; display: flex; background: #05070a; position: relative; }
+/* Map maker edit layer (stage 3). */
+.map-edit-bar { border-top: 1px solid rgba(255,255,255,0.06); }
+.map-edit-counts { margin-right: auto; opacity: 0.7; font-size: 12px; }
+.map-edit-kind { font: inherit; font-size: 12px; }
+.map-edit-overlay { position: absolute; z-index: 2; cursor: default; }
+.map-edit-overlay.tool-label, .map-edit-overlay.tool-marker, .map-edit-overlay.tool-route, .map-edit-overlay.tool-ink, .map-edit-overlay.tool-erase { cursor: crosshair; }
+.map-edit-input { position: absolute; z-index: 3; transform: translate(-50%, -50%); min-width: 180px; padding: 4px 8px; font-size: 14px; border-radius: 4px; border: 1px solid var(--accent-dim); background: #10141c; color: var(--text); }
 /* Fit centres and scales down; the fixed zooms scroll instead, so fine labels
  * can be read at their real pixel size. */
 .map-canvas-wrap.fit { align-items: center; justify-content: center; padding: 16px; overflow: hidden; }

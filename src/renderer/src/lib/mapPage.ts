@@ -21,6 +21,8 @@ export interface MapPage {
   width: number
   height: number
   rgba: Uint8ClampedArray
+  /** Page pixels round the drawn map (the map starts at margin, margin). */
+  margin: number
 }
 
 /** Grid cells across and down, as on the game's maps (A-O, 1-15). */
@@ -131,7 +133,7 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
   if (!parch) scaleBar(ctx, map, margin, s)
 
   const out = ctx.getImageData(0, 0, W, H)
-  return { width: W, height: H, rgba: out.data }
+  return { width: W, height: H, rgba: out.data, margin }
 }
 
 /** Corners [right?, bottom?] in order of how little map they hold (least first). */
