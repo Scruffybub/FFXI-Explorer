@@ -420,7 +420,7 @@ export default function MapViewer({
           <strong>{current.name}</strong>
           <span>
             {current.width}×{current.height} · {current.path}
-            {drawnMap && drawn.status === 'ready' ? ` · ${drawn.alignNote} · ${Math.round(drawnMap.reachable * 100)}% of the ground reachable · ${drawnMap.scale.toFixed(2)} px per unit` : ''}
+            {drawnMap && drawn.status === 'ready' ? ` · ${drawn.alignNote} · ${Math.round(drawnMap.reachable * 100)}% of the ground reachable · ${drawnMap.plants.toLocaleString()} trees and bushes left out · ${drawnMap.scale.toFixed(2)} px per unit` : ''}
             {!showDrawn && pages.length > 1 ? ` · page ${page + 1} of ${pages.length}` : ''}
           </span>
         </div>

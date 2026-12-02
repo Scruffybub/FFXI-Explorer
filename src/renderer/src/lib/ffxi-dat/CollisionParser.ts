@@ -91,6 +91,12 @@ export interface ParsedCollision {
    * data built before it was read.
    */
   normalY?: Float32Array
+  /**
+   * Per-triangle object number: each placed collision mesh (a visEntry and
+   * its geometry) is one object, so a tree trunk is one. The map maker
+   * leaves out small objects standing in grass (trees, bushes).
+   */
+  objectId?: Uint32Array
 }
 
 /**
@@ -146,6 +152,8 @@ export function parseMzbCollision(data: Uint8Array): ParsedCollision | null {
   const waterHeight: number[] = []
   const terrain: number[] = []
   const normalY: number[] = []
+  const objectId: number[] = []
+  let objects = 0
   const seen = new Set<number>()
   const hasWaterField = data[3] >= WATER_HEIGHT_MIN_VERSION
 
@@ -164,6 +172,7 @@ export function parseMzbCollision(data: Uint8Array): ParsedCollision | null {
     const flags = i16(geometryOffset + 0x0e)
 
     if (triCount <= 0) return
+    const obj = objects++
     if (vertsOff <= 0 || normsOff <= vertsOff || trisOff <= normsOff) return
     if (trisOff >= data.length) return
 
@@ -224,6 +233,7 @@ export function parseMzbCollision(data: Uint8Array): ParsedCollision | null {
       )
       waterHeight.push(water)
       terrain.push((raw0 >> 15) | ((raw1 >> 15) << 1) | ((raw2 >> 15) << 2) | ((raw3 >> 15) << 3))
+      objectId.push(obj)
       const n = raw3 & 0x3fff
       const nOff = normsOff + n * 12
       if (nOff + 12 <= trisOff) {
@@ -298,5 +308,6 @@ export function parseMzbCollision(data: Uint8Array): ParsedCollision | null {
     waterHeight: new Float32Array(waterHeight),
     terrain: new Uint8Array(terrain),
     normalY: new Float32Array(normalY),
+    objectId: new Uint32Array(objectId),
   }
 }

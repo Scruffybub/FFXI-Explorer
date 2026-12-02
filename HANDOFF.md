@@ -3706,6 +3706,19 @@ rather than solved.
         reverted in one step). Not tested: Export/Import and Save PNG (they
         open file dialogs). Test cleanup: remove userData/map-edits (it did
         not exist before).
+    - **Trees and bushes left out, 2026-12-01 (uncommitted; Ryan).** Before
+      tracing, `leaveOutPlants` drops whole collision objects (CollisionParser
+      now records `objectId` per triangle: each visEntry+geometry is one
+      object) that are at most PLANT = 8 world units across, mostly upright
+      (wall area > floor area: the ground itself is partly made of small
+      pieces, and without this test West Ronfaure lost 22,121 pieces of
+      ground), and stand where grass is the commonest ground type in the
+      3 x 3 block of 8-unit cells round them. Counts: West Ronfaure 10,032,
+      La Theine 15,567, Bastok Markets 0 (pixel-identical page). PLANT 4
+      left half the trunks; 8 also removes some short fence sections in
+      Ronfaure's fields. The viewer's note shows the count. Also: map edits
+      now save only after a change by the user (opening a map no longer
+      writes an empty file).
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

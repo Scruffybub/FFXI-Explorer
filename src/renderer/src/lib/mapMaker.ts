@@ -43,6 +43,8 @@ export interface ZoneMap {
   /** Floor triangles, of all collision triangles. */
   floors: number
   triangles: number
+  /** Small collision objects left out as plants (trees, bushes; leaveOutPlants). */
+  plants: number
   /** 1 where the ground is reachable (every floor pixel when no seeds landed). */
   reach: Uint8Array
   /** Pixels of padding round the drawn area (0 when framed). */
@@ -65,6 +67,10 @@ const LEDGE = 4
 const STEEP = 0.8
 /** Collision this upright (normal Y under it) is wall: it blocks the reachable fill and is inked. */
 const WALL = 0.35
+/** Objects no wider than this (world units) standing in grass are plants, left out. */
+const PLANT = 8
+/** The cell size (world units) the ground round an object is judged over. */
+const PLANT_CELL = 8
 /** World units of margin round the reachable ground, and how far high ground fades out over. */
 const MARGIN = 30
 
@@ -155,6 +161,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
     } else if (Math.abs(ny) <= WALL) kind[t] = 2
   }
   if (!floors) throw new Error('This zone has no walkable ground in its collision data.')
+  const plants = leaveOutPlants(col, kind)
 
   // A coarse first trace finds the reachable ground; the page frames it.
   // Or a given world rectangle, edge to edge with no padding (mapAlign: the
@@ -244,7 +251,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
     }
   }
   return {
-    width, height, rgba, bounds: tr.bounds, scale: tr.scale, floors, triangles, pad,
+    width, height, rgba, bounds: tr.bounds, scale: tr.scale, floors, triangles, pad, plants,
     reachable: anyReach && drawnGround ? reachedGround / drawnGround : 0,
     ink,
     reach: anyReach ? reach : Uint8Array.from(top, h => (h === Infinity ? 0 : 1)),
@@ -343,6 +350,72 @@ function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: numbe
     }
   }
   return { width, height, scale, bounds: b, px, py, top, ground, steep, reach, walled }
+}
+
+/**
+ * Trees and bushes out of the map (Ryan, 2026-12-01): each placed collision
+ * object is one piece (objectId); one no wider than PLANT world units across
+ * that stands in grass is left out entirely, its trunk and any cap on top,
+ * before anything is traced. Grass is the most common ground type of the
+ * floors round it (a 3 x 3 block of PLANT_CELL cells, the small objects
+ * themselves not counted), so town posts and pillars on stone stay. Fences,
+ * walls and buildings are longer than a trunk and stay too. Returns how many
+ * objects were left out.
+ */
+function leaveOutPlants(col: ParsedCollision, kind: Uint8Array): number {
+  const ids = col.objectId
+  if (!ids) return 0
+  const v = col.vertices, ix = col.indices, n = kind.length
+  // Each object's footprint, and its upright (wall) and floor area: the
+  // ground itself is partly made of small pieces, so only objects that are
+  // mostly upright count (a trunk, maybe a cap on top). Without that, West
+  // Ronfaure lost 22,121 pieces of its ground.
+  const box = new Map<number, Bounds>()
+  const upright = new Map<number, number>(), flat = new Map<number, number>()
+  for (let t = 0; t < n; t++) {
+    let b = box.get(ids[t])
+    if (!b) { b = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }; box.set(ids[t], b) }
+    const p0 = ix[t * 3] * 3, p1 = ix[t * 3 + 1] * 3, p2 = ix[t * 3 + 2] * 3
+    for (const p of [p0, p1, p2]) grow(b, v[p], v[p + 2])
+    const ux = v[p1] - v[p0], uy = v[p1 + 1] - v[p0 + 1], uz = v[p1 + 2] - v[p0 + 2]
+    const wx = v[p2] - v[p0], wy = v[p2 + 1] - v[p0 + 1], wz = v[p2 + 2] - v[p0 + 2]
+    const ar = Math.hypot(uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx) / 2
+    const m = kind[t] === 1 ? flat : upright
+    m.set(ids[t], (m.get(ids[t]) ?? 0) + ar)
+  }
+  const small = new Set<number>()
+  for (const [id, b] of box) {
+    if (b.maxX - b.minX > PLANT || b.maxZ - b.minZ > PLANT) continue
+    if ((upright.get(id) ?? 0) > (flat.get(id) ?? 0)) small.add(id)
+  }
+  if (!small.size) return 0
+  // The ground round them: floor area per cell and ground type, small objects left out.
+  const cellOf = (x: number, z: number) => Math.floor(x / PLANT_CELL) + ',' + Math.floor(z / PLANT_CELL)
+  const area = new Map<string, Float64Array>()
+  for (let t = 0; t < n; t++) {
+    if (kind[t] !== 1 || small.has(ids[t])) continue
+    const a = ix[t * 3] * 3, b = ix[t * 3 + 1] * 3, c = ix[t * 3 + 2] * 3
+    const ar = Math.abs((v[b] - v[a]) * (v[c + 2] - v[a + 2]) - (v[b + 2] - v[a + 2]) * (v[c] - v[a])) / 2
+    const key = cellOf((v[a] + v[b] + v[c]) / 3, (v[a + 2] + v[b + 2] + v[c + 2]) / 3)
+    let w = area.get(key)
+    if (!w) { w = new Float64Array(10); area.set(key, w) }
+    w[col.terrain[t] ?? 0] += ar
+  }
+  const plants = new Set<number>()
+  for (const id of small) {
+    const b = box.get(id)!
+    const cx = Math.floor((b.minX + b.maxX) / 2 / PLANT_CELL), cz = Math.floor((b.minZ + b.maxZ) / 2 / PLANT_CELL)
+    const sum = new Float64Array(10)
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const w = area.get(cx + dx + ',' + (cz + dz))
+      if (w) for (let k = 0; k < 10; k++) sum[k] += w[k]
+    }
+    let best = 0
+    for (let k = 1; k < 10; k++) if (sum[k] > sum[best]) best = k
+    if (best === 2) plants.add(id)
+  }
+  for (let t = 0; t < n; t++) if (plants.has(ids[t])) kind[t] = 0
+  return plants.size
 }
 
 function grow(b: Bounds, x: number, z: number) {

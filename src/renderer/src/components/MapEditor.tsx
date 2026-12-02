@@ -27,12 +27,15 @@ export function useMapEdits(zoneId: number | null) {
   const history = useRef<MapEdits[]>([])
   const loadedFor = useRef<number | null>(null)
   const saveTimer = useRef<number | null>(null)
+  // Saved only after a change the user made: opening a zone writes nothing.
+  const dirty = useRef(false)
 
   useEffect(() => {
     if (zoneId === null) return
     let cancelled = false
     loadedFor.current = null
     history.current = []
+    dirty.current = false
     void window.ffxi.loadMapEdits(zoneId).then(text => {
       if (cancelled) return
       setEdits(parseEdits(text, zoneId))
@@ -42,13 +45,14 @@ export function useMapEdits(zoneId: number | null) {
   }, [zoneId])
 
   useEffect(() => {
-    if (zoneId === null || loadedFor.current !== zoneId) return
+    if (zoneId === null || loadedFor.current !== zoneId || !dirty.current) return
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
     saveTimer.current = window.setTimeout(() => { void window.ffxi.saveMapEdits(zoneId, JSON.stringify(edits)) }, 400)
   }, [edits, zoneId])
 
   /** Applies a change; `record` false joins it to the last undo step (a drag). */
   const update = useCallback((fn: (e: MapEdits) => MapEdits, record = true) => {
+    dirty.current = true
     setEdits(prev => {
       if (record) {
         history.current.push(prev)
@@ -59,7 +63,7 @@ export function useMapEdits(zoneId: number | null) {
   }, [])
   const undo = useCallback(() => {
     const prev = history.current.pop()
-    if (prev) setEdits(prev)
+    if (prev) { dirty.current = true; setEdits(prev) }
   }, [])
   return { edits, update, undo }
 }

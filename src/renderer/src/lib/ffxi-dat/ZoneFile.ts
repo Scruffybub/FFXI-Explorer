@@ -910,6 +910,8 @@ function mergeCollision(parts: ParsedCollision[]): ParsedCollision | null {
   const waterHeight = new Float32Array(faceCount)
   const terrain = new Uint8Array(faceCount)
   const normalY = new Float32Array(faceCount)
+  const objectId = new Uint32Array(faceCount)
+  let objBase = 0
 
   let vOff = 0, iOff = 0, fOff = 0
   for (const part of parts) {
@@ -922,12 +924,20 @@ function mergeCollision(parts: ParsedCollision[]): ParsedCollision | null {
     waterHeight.set(part.waterHeight, fOff)
     terrain.set(part.terrain, fOff)
     if (part.normalY) normalY.set(part.normalY, fOff)
+    if (part.objectId) {
+      let top = 0
+      for (let i = 0; i < part.objectId.length; i++) {
+        objectId[fOff + i] = part.objectId[i] + objBase
+        if (part.objectId[i] + 1 > top) top = part.objectId[i] + 1
+      }
+      objBase += top
+    }
     vOff += part.vertices.length
     iOff += part.indices.length
     fOff += part.faceFlags.length
   }
 
-  return { vertices, indices, faceFlags, indexFlags, waterHeight, terrain, normalY }
+  return { vertices, indices, faceFlags, indexFlags, waterHeight, terrain, normalY, objectId }
 }
 
 /**
