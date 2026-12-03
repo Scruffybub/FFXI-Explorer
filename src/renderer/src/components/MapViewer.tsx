@@ -155,7 +155,7 @@ export default function MapViewer({
           align = null
         }
       }
-      if (CENSUS) Object.assign(window, { __mapAlign: { align, map, game, land: game ? gameLandMask(game) : null } })
+      if (CENSUS) Object.assign(window, { __mapAlign: { align, map, game, land: game ? gameLandMask(game) : null, col, seeds } })
       setDrawn({ status: 'ready', map, style: st, align, alignNote })
     } catch (err) {
       setDrawn({ status: 'error', message: err instanceof Error ? err.message : String(err) })

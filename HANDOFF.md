@@ -3719,6 +3719,37 @@ rather than solved.
       Ronfaure's fields. The viewer's note shows the count. Also: map edits
       now save only after a change by the user (opening a map no longer
       writes an empty file).
+    - **Height and canyons, 2026-12-02 (uncommitted; Ryan: La Theine's
+      canyons read flat and the narrow paths down didn't show).** Measured
+      first: the pixel walk already reached ~80% of the deepest ground, and
+      loosening the slope limit (0.6) or doubling resolution added a few
+      percent. So mostly presentation:
+      - Depth: walkable ground darkens toward the style's deep tone (clean
+        [70,90,70], parchment [150,112,64]; multiplying tan went olive) by
+        DEPTH 0.4 over the walkable heights' 2nd-98th percentile.
+      - Contours every `contour` units (round step, about 15 lines), mixed
+        28% ink (`ZoneMap.contour`). La Theine: 4.
+      - Hatching (horizontal, every ~3 px, `pal.hatch`) on canyon sides:
+        slope triangles (kind 3: upward, steeper than floor), walls taller
+        than LEDGE (trace `cliff`), steep floor, unreached ground with a
+        steep local gradient, and unreached ground lower than the nearest
+        walkable ground by LEDGE (`nearH`, carried by the distance pass) —
+        rooftops and spires sit above, so stay plain.
+      - Water out of reach (ground 8/9) drawn as fading water, not hatched
+        (La Theine's ponds; Bastok's Blackash River under the bridges).
+      - Narrow paths: `meshReach` joins floor triangles through shared edges
+        (vertices matched to 0.05 units across pieces; steep and plants
+        left out), seeds as before; ground reached that way seeds the pixel
+        walk, so paths a yalm or two wide count. The outer edge is now inked
+        on the first pixel *outside* walkable ground, and mapPage's ink
+        thickening stays off walkable ground (`map.reach`), so a 1-pixel
+        path stays visible. Inside, ink only for walls and drops on the
+        higher side.
+      - Census: window.__mapTest {steep, size} overrides the slope limit
+        and page size (for experiments); __mapAlign adds col and seeds;
+        ZoneMap now carries heights and steep.
+      - Not done: separate pages for floors stacked over each other; the
+        game's own path markings; checking the paths in game.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

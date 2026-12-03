@@ -43,8 +43,14 @@ export interface ZoneMap {
   /** Floor triangles, of all collision triangles. */
   floors: number
   triangles: number
+  /** Units between contour lines. */
+  contour: number
   /** Small collision objects left out as plants (trees, bushes; leaveOutPlants). */
   plants: number
+  /** The topmost floor's height per pixel (DAT y, Y down: smaller is higher; Infinity where none). */
+  heights: Float32Array
+  /** 1 where that floor is too steep to walk. */
+  steep: Uint8Array
   /** 1 where the ground is reachable (every floor pixel when no seeds landed). */
   reach: Uint8Array
   /** Pixels of padding round the drawn area (0 when framed). */
@@ -65,23 +71,31 @@ const FLOOR = 0.5
 const LEDGE = 4
 /** Ground steeper than this (normal Y, about 37 degrees) can't be walked: rock. */
 const STEEP = 0.8
+/** Census experiments (window.__mapTest): steepness limit and page size. */
+const TESTF = () => (typeof window !== "undefined" ? (window as unknown as { __mapTest?: { steep?: number; size?: number } }).__mapTest : undefined)
 /** Collision this upright (normal Y under it) is wall: it blocks the reachable fill and is inked. */
 const WALL = 0.35
 /** Objects no wider than this (world units) standing in grass are plants, left out. */
 const PLANT = 8
 /** The cell size (world units) the ground round an object is judged over. */
 const PLANT_CELL = 8
+/** How much darker the lowest walkable ground is than the highest. */
+const DEPTH = 0.4
+/** How strongly contour lines are inked (0-1, mixed into the ground colour). */
+const CONTOUR_INK = 0.28
 /** World units of margin round the reachable ground, and how far high ground fades out over. */
 const MARGIN = 30
 
 type RGB = [number, number, number]
 
 /** Ground types (CollisionParser `terrain`): 1 path, 2 grass, 3 sand, 4 snow, 5 stone, 6 metal, 7 wood, 8 shallow water, 9 deep water. */
-const PALETTES: Record<MapStyle, { paper: RGB; ink: RGB; high: RGB; ground: RGB[]; shade: number }> = {
+const PALETTES: Record<MapStyle, { paper: RGB; ink: RGB; high: RGB; hatch: RGB; deep: RGB; ground: RGB[]; shade: number }> = {
   clean: {
     paper: [246, 244, 239],
     ink: [52, 52, 56],
     high: [222, 218, 208],
+    hatch: [150, 146, 140],
+    deep: [70, 90, 70],
     ground: [
       [214, 208, 196], // 0 none
       [222, 205, 168], // 1 path
@@ -100,6 +114,8 @@ const PALETTES: Record<MapStyle, { paper: RGB; ink: RGB; high: RGB; ground: RGB[
     paper: [214, 202, 158],
     ink: [92, 62, 34],
     high: [200, 184, 140],
+    hatch: [150, 108, 62],
+    deep: [150, 112, 64],
     ground: [
       [232, 220, 180], // 0 none
       [206, 178, 124], // 1 path (darker than the ground, so roads read)
@@ -132,6 +148,8 @@ interface Trace {
   steep: Uint8Array
   reach: Uint8Array
   walled: (i: number, h: number) => boolean
+  /** 1 where a wall or a slope too steep for floor stands: drawn hatched as cliff. */
+  cliff: Uint8Array
 }
 
 /**
@@ -140,13 +158,13 @@ interface Trace {
  */
 export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxSize?: number; seeds?: Seed[]; frame?: Bounds } = {}): ZoneMap {
   const style = opts.style ?? 'clean'
-  const maxSize = opts.maxSize ?? 2048
+  const maxSize = TESTF()?.size ?? opts.maxSize ?? 2048
   const seeds = opts.seeds ?? []
   const v = col.vertices, ix = col.indices
   const triangles = ix.length / 3
 
   // Floors and walls by their normals, and the area the floors cover.
-  const kind = new Uint8Array(triangles) // 1 floor, 2 wall
+  const kind = new Uint8Array(triangles) // 1 floor, 2 wall, 3 slope too steep to be floor (a canyon side)
   const all: Bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
   let floors = 0
   for (let t = 0; t < triangles; t++) {
@@ -159,9 +177,11 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
         grow(all, v[p], v[p + 2])
       }
     } else if (Math.abs(ny) <= WALL) kind[t] = 2
+    else if (ny < 0) kind[t] = 3
   }
   if (!floors) throw new Error('This zone has no walkable ground in its collision data.')
   const plants = leaveOutPlants(col, kind)
+  const meshReached = meshReach(col, kind, seeds)
 
   // A coarse first trace finds the reachable ground; the page frames it.
   // Or a given world rectangle, edge to edge with no padding (mapAlign: the
@@ -170,7 +190,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
   const pad = opts.frame ? 0 : PAD
   if (opts.frame) area = opts.frame
   else if (seeds.length) {
-    const coarse = trace(col, kind, all, 768, seeds)
+    const coarse = trace(col, kind, all, 768, seeds, PAD, meshReached)
     const r: Bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
     for (let i = 0; i < coarse.reach.length; i++) {
       if (!coarse.reach[i]) continue
@@ -184,17 +204,19 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
       }
     }
   }
-  const tr = trace(col, kind, area, maxSize, seeds, pad)
-  const { width, height, top, ground, reach, walled } = tr
+  const tr = trace(col, kind, area, maxSize, seeds, pad, meshReached)
+  const { width, height, top, ground, reach, walled, cliff, steep } = tr
   const unitsPerPx = 1 / tr.scale
 
   // Distance (pixels) from the reachable ground, for fading the high ground out.
   const fadePx = Math.max(4, Math.round(MARGIN * tr.scale))
   const dist = new Uint16Array(width * height).fill(65535)
+  // The height of the walkable ground each pixel is nearest to: ground below it is a canyon side.
+  const nearH = new Float32Array(width * height).fill(Infinity)
   {
     const queue = new Int32Array(width * height)
     let qn = 0
-    for (let i = 0; i < reach.length; i++) if (reach[i]) { dist[i] = 0; queue[qn++] = i }
+    for (let i = 0; i < reach.length; i++) if (reach[i]) { dist[i] = 0; nearH[i] = top[i]; queue[qn++] = i }
     for (let qi = 0; qi < qn; qi++) {
       const i = queue[qi], d = dist[i] + 1
       if (d > fadePx) continue
@@ -202,6 +224,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
       for (const j of [x + 1 < width ? i + 1 : -1, x > 0 ? i - 1 : -1, i + width < dist.length ? i + width : -1, i - width]) {
         if (j < 0 || dist[j] <= d) continue
         dist[j] = d
+        nearH[j] = nearH[i]
         queue[qn++] = j
       }
     }
@@ -209,9 +232,24 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
   const anyReach = seeds.length > 0 && reach.some(r => r === 1)
   const isReached = (i: number) => (anyReach ? reach[i] === 1 : true)
 
+  // Height (Ryan, 2026-12-02: La Theine's canyons read flat). The walkable
+  // ground's own range, 2nd to 98th percentile, so one deep pit doesn't
+  // wash everything else out: lower ground is drawn darker, and contour
+  // lines every `contour` units (a round step giving about 15 lines) show
+  // slopes and the paths down into canyons.
+  const hs: number[] = []
+  for (let i = 0; i < top.length; i += 7) if (top[i] !== Infinity && isReached(i)) hs.push(top[i])
+  hs.sort((a, b) => a - b)
+  const hHigh = hs.length ? hs[Math.floor(hs.length * 0.02)] : 0, hLow = hs.length ? hs[Math.floor(hs.length * 0.98)] : 1
+  const span = Math.max(1, hLow - hHigh)
+  const contour = [2, 4, 5, 10, 20, 25, 50].find(c => span / c <= 18) ?? 100
+  const band = (h: number) => Math.floor(h / contour)
+
   const pal = PALETTES[style]
   const rgba = new Uint8ClampedArray(width * height * 4)
   const ink = new Uint8Array(width * height)
+  // Hatching: lines across the page every HATCH pixels or so (the game hatches its cliffs).
+  const hatch = Math.max(3, Math.round(Math.max(width, height) / 700))
   let drawnGround = 0, reachedGround = 0
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -226,20 +264,39 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
         const lit = Math.max(-1, Math.min(1, ((hx - h) + (hy - h)) / unitsPerPx * 0.5))
         if (isReached(i)) {
           reachedGround++
-          let edge = walled(i, h)
+          // Ink inside walkable ground: a wall standing in it, or a drop to a
+          // walkable neighbour (on the higher side). Its outer edge is inked
+          // just outside it (below), so a path a pixel wide stays visible.
+          let edge = walled(i, h) || x === 0 || y === 0 || x === width - 1 || y === height - 1
           for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
             if (edge) break
-            const nx = x + dx, ny = y + dy
-            if (nx < 0 || ny < 0 || nx >= width || ny >= height) { edge = true; break }
-            const j = ny * width + nx, hn = top[j]
-            if (hn === Infinity || !isReached(j) || Math.abs(hn - h) > LEDGE + unitsPerPx) edge = true
+            const j = (y + dy) * width + x + dx, hn = top[j]
+            if (hn !== Infinity && isReached(j) && hn - h > LEDGE + unitsPerPx) edge = true
           }
           if (edge) { c = pal.ink; ink[i] = 1 }
           else {
             const base = pal.ground[ground[i]] ?? pal.ground[0]
-            const k = 1 + lit * pal.shade
-            c = [base[0] * k, base[1] * k, base[2] * k]
+            const depth = Math.max(0, Math.min(1, (h - hHigh) / span))
+            // Lower ground darker, toward the style's own deep tone (multiplying
+            // parchment's tan turned it olive grey).
+            const k = 1 + lit * pal.shade, d = DEPTH * depth
+            c = [0, 1, 2].map(n => base[n] * k * (1 - d) + pal.deep[n] * d) as RGB
+            // A contour line where the height crosses a step to the right or below.
+            const hr = x + 1 < width && isReached(i + 1) ? top[i + 1] : Infinity
+            const hd = i + width < top.length && isReached(i + width) ? top[i + width] : Infinity
+            if ((hr !== Infinity && band(hr) !== band(h)) || (hd !== Infinity && band(hd) !== band(h))) {
+              c = [0, 1, 2].map(n => c[n] * (1 - CONTOUR_INK) + pal.ink[n] * CONTOUR_INK) as RGB
+            }
           }
+        } else if ((ground[i] === 8 || ground[i] === 9) && dist[i] <= fadePx * 2) {
+          // Water out of reach (a pond, a river) is still water, not a drop.
+          const w = pal.ground[ground[i]], f = Math.min(1, dist[i] / (fadePx * 2)) * 0.8 + 0.2
+          c = [0, 1, 2].map(n => w[n] * (1 - f) + pal.paper[n] * f) as RGB
+        } else if ((cliff[i] || steep[i] || Math.abs(hx - h) + Math.abs(hy - h) > unitsPerPx * 0.6 || h > nearH[i] + LEDGE) && dist[i] <= fadePx * 2) {
+          // A canyon side or slope too steep to walk: hatched.
+          const k = 1 + lit * pal.shade * 0.4
+          const on = (y % hatch) === 0
+          c = on ? pal.hatch : [pal.high[0] * k, pal.high[1] * k, pal.high[2] * k]
         } else if (dist[i] <= fadePx) {
           // High ground: plain, lightly shaded, fading into the paper away from the walkable area.
           const k = 1 + lit * pal.shade * 0.4
@@ -247,13 +304,30 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
           c = [0, 1, 2].map(n => pal.high[n] * k * (1 - f) + pal.paper[n] * f) as RGB
         }
       }
+      // The outer edge of the walkable ground, inked just outside it.
+      if (!(h !== Infinity && isReached(i))) {
+        let next = false
+        if (x + 1 < width && top[i + 1] !== Infinity && isReached(i + 1)) next = true
+        else if (x > 0 && top[i - 1] !== Infinity && isReached(i - 1)) next = true
+        else if (y + 1 < height && top[i + width] !== Infinity && isReached(i + width)) next = true
+        else if (y > 0 && top[i - width] !== Infinity && isReached(i - width)) next = true
+        if (next) {
+          rgba[o] = pal.ink[0]; rgba[o + 1] = pal.ink[1]; rgba[o + 2] = pal.ink[2]; rgba[o + 3] = 255
+          ink[i] = 1
+          continue
+        }
+      }
+      // Walls and canyon sides with no floor under them at all, beside walkable ground: hatched too.
+      if (h === Infinity && cliff[i] && dist[i] <= fadePx * 2) {
+        c = (y % hatch) === 0 ? pal.hatch : pal.high
+      }
       rgba[o] = c[0]; rgba[o + 1] = c[1]; rgba[o + 2] = c[2]; rgba[o + 3] = 255
     }
   }
   return {
-    width, height, rgba, bounds: tr.bounds, scale: tr.scale, floors, triangles, pad, plants,
+    width, height, rgba, bounds: tr.bounds, scale: tr.scale, floors, triangles, pad, plants, heights: top, steep: tr.steep,
     reachable: anyReach && drawnGround ? reachedGround / drawnGround : 0,
-    ink,
+    ink, contour,
     reach: anyReach ? reach : Uint8Array.from(top, h => (h === Infinity ? 0 : 1)),
   }
 }
@@ -261,7 +335,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
 const PAD = 8
 
 /** Rasterises the floors and walls over `b` at up to `maxSize` pixels, and grows the reachable ground from `seeds`. */
-function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: number, seeds: Seed[], PAD = 8): Trace {
+function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: number, seeds: Seed[], PAD = 8, meshReached?: Uint8Array): Trace {
   const v = col.vertices, ix = col.indices
   const triangles = kind.length
   const spanX = b.maxX - b.minX, spanZ = b.maxZ - b.minZ
@@ -276,13 +350,33 @@ function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: numbe
   const top = new Float32Array(n).fill(Infinity)
   const ground = new Uint8Array(n)
   const steep = new Uint8Array(n)
+  // Whether the topmost floor is reached through the triangles (meshReach).
+  const viaMesh = new Uint8Array(n)
   // Walls: the highest top and lowest bottom standing over each pixel.
   const wallLo = new Float32Array(n).fill(Infinity)
   const wallHi = new Float32Array(n).fill(-Infinity)
+  const cliff = new Uint8Array(n)
 
   for (let t = 0; t < triangles; t++) {
     if (!kind[t]) continue
     const a = ix[t * 3] * 3, bb = ix[t * 3 + 1] * 3, c = ix[t * 3 + 2] * 3
+    if (kind[t] === 3) {
+      // A canyon side: its footprint is cliff.
+      const ax = px(v[a]), ay = py(v[a + 2]), bx = px(v[bb]), by = py(v[bb + 2]), cx = px(v[c]), cy = py(v[c + 2])
+      const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+      const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))), x1 = Math.min(width - 1, Math.ceil(Math.max(ax, bx, cx)))
+      const y0 = Math.max(0, Math.floor(Math.min(ay, by, cy))), y1 = Math.min(height - 1, Math.ceil(Math.max(ay, by, cy)))
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        if (Math.abs(area) > 1e-9) {
+          const sx = x + 0.5, sy = y + 0.5
+          const w0 = ((bx - sx) * (cy - sy) - (by - sy) * (cx - sx)) / area
+          const w1 = ((cx - sx) * (ay - sy) - (cy - sy) * (ax - sx)) / area
+          if (w0 < -0.1 || w1 < -0.1 || 1 - w0 - w1 < -0.1) continue
+        }
+        cliff[y * width + x] = 1
+      }
+      continue
+    }
     if (kind[t] === 2) {
       const lo = Math.min(v[a + 1], v[bb + 1], v[c + 1]), hi = Math.max(v[a + 1], v[bb + 1], v[c + 1])
       for (const [p, q] of [[a, bb], [bb, c], [c, a]]) {
@@ -294,6 +388,8 @@ function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: numbe
           const i = y * width + x
           if (lo < wallLo[i]) wallLo[i] = lo
           if (hi > wallHi[i]) wallHi[i] = hi
+          // A wall taller than a ledge is cliff (a fence or a trunk isn't).
+          if (hi - lo > LEDGE) cliff[i] = 1
         }
       }
       continue
@@ -306,7 +402,8 @@ function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: numbe
     if (x0 > x1 || y0 > y1) continue
     const ha = v[a + 1], hb = v[bb + 1], hc = v[c + 1]
     const g = col.terrain[t] ?? 0
-    const st = (col.normalY ? -col.normalY[t] : 1) < STEEP ? 1 : 0
+    const st = (col.normalY ? -col.normalY[t] : 1) < (TESTF()?.steep ?? STEEP) ? 1 : 0
+    const mr = meshReached ? meshReached[t] : 0
     for (let y = y0; y <= y1; y++) {
       const sy = y + 0.5
       for (let x = x0; x <= x1; x++) {
@@ -318,7 +415,7 @@ function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: numbe
         if (w0 < -0.02 || w1 < -0.02 || w2 < -0.02) continue
         const h = w0 * ha + w1 * hb + w2 * hc
         const i = y * width + x
-        if (h < top[i]) { top[i] = h; ground[i] = g; steep[i] = st }
+        if (h < top[i]) { top[i] = h; ground[i] = g; steep[i] = st; viaMesh[i] = mr }
       }
     }
   }
@@ -341,6 +438,10 @@ function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: numbe
     reach[i] = 1
     queue[qn++] = i
   }
+  // Ground reached through the triangles counts too: a path one or two
+  // pixels wide that the pixel walk can't squeeze through (La Theine's ways
+  // down into its canyons, 2026-12-02).
+  for (let i = 0; i < n; i++) if (viaMesh[i] && !reach[i] && top[i] !== Infinity) { reach[i] = 1; queue[qn++] = i }
   for (let qi = 0; qi < qn; qi++) {
     const i = queue[qi], x = i % width, h = top[i]
     for (const j of [x + 1 < width ? i + 1 : -1, x > 0 ? i - 1 : -1, i + width < n ? i + width : -1, i - width]) {
@@ -349,7 +450,7 @@ function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: numbe
       queue[qn++] = j
     }
   }
-  return { width, height, scale, bounds: b, px, py, top, ground, steep, reach, walled }
+  return { width, height, scale, bounds: b, px, py, top, ground, steep, reach, walled, cliff }
 }
 
 /**
@@ -416,6 +517,77 @@ function leaveOutPlants(col: ParsedCollision, kind: Uint8Array): number {
   }
   for (let t = 0; t < n; t++) if (plants.has(ids[t])) kind[t] = 0
   return plants.size
+}
+
+/**
+ * Which floor triangles connect to a seed through shared edges (vertices
+ * matched to 0.05 units, so separate collision pieces join where they
+ * meet), steep ones (normal Y over -STEEP) and plants left out. A path a
+ * yalm or two wide counts however few pixels it takes on the page.
+ */
+function meshReach(col: ParsedCollision, kind: Uint8Array, seeds: Seed[]): Uint8Array {
+  const v = col.vertices, ix = col.indices, T = kind.length
+  const out = new Uint8Array(T)
+  if (!seeds.length || !col.normalY) return out
+  const steepLim = TESTF()?.steep ?? STEEP
+  const floor = (t: number) => kind[t] === 1 && -col.normalY![t] >= steepLim
+  const q = 0.05
+  const ids = new Map<string, number>()
+  const vid = new Int32Array(v.length / 3)
+  for (let i = 0; i < vid.length; i++) {
+    const k = Math.round(v[i * 3] / q) + ',' + Math.round(v[i * 3 + 1] / q) + ',' + Math.round(v[i * 3 + 2] / q)
+    let id = ids.get(k)
+    if (id === undefined) { id = ids.size; ids.set(k, id) }
+    vid[i] = id
+  }
+  const parent = new Int32Array(T)
+  for (let t = 0; t < T; t++) parent[t] = t
+  const find = (x: number) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] } return x }
+  const edges = new Map<number, number>()
+  for (let t = 0; t < T; t++) {
+    if (!floor(t)) continue
+    for (let k = 0; k < 3; k++) {
+      const a = vid[ix[t * 3 + k]], b = vid[ix[t * 3 + ((k + 1) % 3)]]
+      const key = a < b ? a * 4194304 + b : b * 4194304 + a
+      const other = edges.get(key)
+      if (other === undefined) edges.set(key, t)
+      else { const ra = find(other), rb = find(t); if (ra !== rb) parent[ra] = rb }
+    }
+  }
+  // Each seed's floor triangle: under it, within 6 units of its height (a 16-unit grid to find them).
+  const G = 16
+  const grid = new Map<string, number[]>()
+  for (let t = 0; t < T; t++) {
+    if (!floor(t)) continue
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    for (let k = 0; k < 3; k++) { const p = ix[t * 3 + k] * 3; x0 = Math.min(x0, v[p]); x1 = Math.max(x1, v[p]); z0 = Math.min(z0, v[p + 2]); z1 = Math.max(z1, v[p + 2]) }
+    for (let gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (let gz = Math.floor(z0 / G); gz <= Math.floor(z1 / G); gz++) {
+      const k = gx + ',' + gz
+      const l = grid.get(k)
+      if (l) l.push(t); else grid.set(k, [t])
+    }
+  }
+  const heightIn = (t: number, x: number, z: number) => {
+    const a = ix[t * 3] * 3, b = ix[t * 3 + 1] * 3, c = ix[t * 3 + 2] * 3
+    const d = (v[b + 2] - v[c + 2]) * (v[a] - v[c]) + (v[c] - v[b]) * (v[a + 2] - v[c + 2])
+    if (Math.abs(d) < 1e-9) return null
+    const l1 = ((v[b + 2] - v[c + 2]) * (x - v[c]) + (v[c] - v[b]) * (z - v[c + 2])) / d
+    const l2 = ((v[c + 2] - v[a + 2]) * (x - v[c]) + (v[a] - v[c]) * (z - v[c + 2])) / d
+    const l3 = 1 - l1 - l2
+    if (l1 < -0.01 || l2 < -0.01 || l3 < -0.01) return null
+    return l1 * v[a + 1] + l2 * v[b + 1] + l3 * v[c + 1]
+  }
+  const roots = new Set<number>()
+  for (const [sx, sy, sz] of seeds) {
+    let best = -1, bd = 6
+    for (const t of grid.get(Math.floor(sx / G) + ',' + Math.floor(sz / G)) ?? []) {
+      const y = heightIn(t, sx, sz)
+      if (y !== null && Math.abs(y - sy) < bd) { bd = Math.abs(y - sy); best = t }
+    }
+    if (best >= 0) roots.add(find(best))
+  }
+  for (let t = 0; t < T; t++) if (floor(t) && roots.has(find(t))) out[t] = 1
+  return out
 }
 
 function grow(b: Bounds, x: number, z: number) {

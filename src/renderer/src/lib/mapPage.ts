@@ -72,7 +72,8 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
     let r = map.rgba[o], g = map.rgba[o + 1], b = map.rgba[o + 2], a = 255
     // The trace's own paper shows the page's paper through it.
     if (r === paperRGB[0] && g === paperRGB[1] && b === paperRGB[2]) a = 0
-    if (grown[i]) { r = inkCol[0]; g = inkCol[1]; b = inkCol[2]; a = 255 }
+    // Thickened ink stays off walkable ground (a path a pixel wide would vanish under it).
+    if (grown[i] && (map.ink[i] || !map.reach[i])) { r = inkCol[0]; g = inkCol[1]; b = inkCol[2]; a = 255 }
     else if (parch && a) {
       const n = noise![(Math.floor(i / map.width) + margin) * W + (i % map.width) + margin]
       const k = 0.92 + n * 0.14
