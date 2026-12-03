@@ -41,6 +41,35 @@ function splitCsvLine(line: string): string[] {
 }
 
 /**
+ * Map pages the zone table leaves out (found by the map sweep, 2026-12-02:
+ * every map-holding folder read and each page matched to its zone by its
+ * texture name). Windurst Waters' own three pages, Ve'Lugannon Palace's
+ * floors, the ships' and airships' route maps, and a few dungeon pages.
+ * Pages already listed are not repeated, and the game's placeholder plates
+ * ("Dummy Map", "NO MAP": Heavens Tower, the Cloisters, the arenas and
+ * twenty-odd more) are left out.
+ */
+const EXTRA_MAP_PATHS: Record<number, string[]> = {
+  4: ['ROM/283/77.DAT'],
+  46: ['ROM/284/15.DAT'],
+  47: ['ROM/284/16.DAT'],
+  58: ['ROM/284/46.DAT'],
+  59: ['ROM/284/47.DAT'],
+  140: ['ROM/17/52.DAT'],
+  142: ['ROM/17/54.DAT'],
+  161: ['ROM/17/101.DAT'],
+  165: ['ROM/17/107.DAT', 'ROM/17/108.DAT', 'ROM/17/109.DAT', 'ROM/17/110.DAT'],
+  177: ['ROM/283/35.DAT', 'ROM/283/36.DAT', 'ROM/283/37.DAT', 'ROM/283/38.DAT', 'ROM/283/39.DAT', 'ROM/283/40.DAT', 'ROM/283/41.DAT', 'ROM/283/42.DAT'],
+  220: ['ROM/18/53.DAT'],
+  221: ['ROM/18/54.DAT'],
+  223: ['ROM/18/55.DAT'],
+  224: ['ROM/18/56.DAT'],
+  225: ['ROM/18/57.DAT'],
+  226: ['ROM/283/67.DAT'],
+  238: ['ROM/18/69.DAT', 'ROM/18/84.DAT', 'ROM/18/85.DAT'],
+}
+
+/**
  * The zone table shipped with the app. This is the same data the web version
  * fetches from its API, bundled here so the viewer needs no server at all.
  */
@@ -70,7 +99,7 @@ export const ZONES: ZoneEntry[] = (() => {
       id,
       name,
       modelPath,
-      mapPaths: (f[idx.maps] ?? '').split(';').map(s => s.trim()).filter(Boolean),
+      mapPaths: [...(f[idx.maps] ?? '').split(';').map(s => s.trim()).filter(Boolean), ...(EXTRA_MAP_PATHS[id] ?? [])],
       events: f[idx.events]?.trim() || undefined,
       dialog: f[idx.dialog]?.trim() || undefined,
     })

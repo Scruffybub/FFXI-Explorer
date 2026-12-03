@@ -3719,7 +3719,7 @@ rather than solved.
       Ronfaure's fields. The viewer's note shows the count. Also: map edits
       now save only after a change by the user (opening a map no longer
       writes an empty file).
-    - **Height and canyons, 2026-12-02 (uncommitted; Ryan: La Theine's
+    - **Height and canyons, 2026-12-02 (788effb; Ryan: La Theine's
       canyons read flat and the narrow paths down didn't show).** Measured
       first: the pixel walk already reached ~80% of the deepest ground, and
       loosening the slope limit (0.6) or doubling resolution added a few
@@ -3750,6 +3750,30 @@ rather than solved.
         ZoneMap now carries heights and steep.
       - Not done: separate pages for floors stacked over each other; the
         game's own path markings; checking the paths in game.
+    - **Every-zone sweep, 2026-12-02 (uncommitted).** A census hook
+      (`?census`: `window.__mapSweep(root, zoneId, thumb, npcs)`, MapViewer)
+      draws a zone and fits it to each of its game pages without the UI;
+      the harness (scratchpad sweep.cjs, analyze.cjs, npccheck.cjs,
+      sheet.cjs) ran all 285 zones in about 30 minutes.
+      - All 285 draw without an error. 192 have a game map; page 1 is
+        accepted on 105, some page on 122.
+      - Grid check against BG Wiki's NPC squares (136 NPCs, 10 zones):
+        where the fit is accepted 77 of 85 land in the wiki's square, the
+        other 8 one square off (NPCs near a grid line, it seems). Where it
+        was rejected, 17 of 45: the bar is doing its job (Lower Jeuno and
+        Mhaura are a square out), though Selbina is right and rejected.
+      - The zone table missed map pages (zoneList `EXTRA_MAP_PATHS`, found
+        by reading every map folder): Windurst Waters' own three (it had
+        only its [S] twin's, so no map at all), Ve'Lugannon Palace's
+        floors, ship and airship route maps, a few dungeon pages. The
+        game's placeholder plates ("Dummy Map", "NO MAP") are left out.
+      - Why the rest don't fit: (1) no real map (placeholder plates in the
+        arenas and Cloisters; ships show a route map); (2) right but under
+        the bar (Selbina, Port San d'Oria, Port Jeuno, Onzozo, Qufim);
+        (3) wrong: walkable ground the game map doesn't draw (Mhaura's
+        big blocks, probably sea floor), wrong scale (Jeuno, Kazham, Port
+        Windurst, the Promyvions, Beaucedine's free scale); (4) 17 dungeons
+        fit a later page but not page 1, which is the only one tried.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

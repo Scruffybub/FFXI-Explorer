@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseMinimapDat, parseZoneCollision, type ParsedCollision } from '../lib/ffxi-dat'
 import { drawZoneMap, type MapStyle, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
-import { alignToGameMap, gameLandMask, type Alignment } from '../lib/mapAlign'
+import { alignToGameMap, gameLandMask, toGamePage, type Alignment } from '../lib/mapAlign'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
-import { npcStations } from '../lib/npcStations'
+import { npcNames, npcStations } from '../lib/npcStations'
 import { mobSpawns } from '../lib/mobSpawns'
 
 /** Places known to be walkable, for the map maker's reachable ground: NPC posts and monster spawn areas (raw DAT x, y, z). */
@@ -17,7 +17,7 @@ function walkableSeeds(zoneId: number): [number, number, number][] {
   for (const m of mobs.m) if (Array.isArray(m[2])) out.push([m[2][0], m[2][1], m[2][2]])
   return out
 }
-import type { ZoneEntry } from '../lib/zoneList'
+import { ZONES, type ZoneEntry } from '../lib/zoneList'
 
 /**
  * The in-game area maps — the parchment plates the game shows when you open the
@@ -83,6 +83,114 @@ type LoadState =
   | { status: 'error'; message: string }
 
 const CENSUS = new URLSearchParams(window.location.search).has('census')
+
+/**
+ * The map sweep (census only, 2026-12-02): one zone drawn and lined up with
+ * each of its game pages, without the UI, and the numbers that say whether it
+ * worked. With thumb, a picture of the chosen page with our walkable ground
+ * laid over it (red), for looking at the doubtful ones.
+ */
+async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [string, string][] = []) {
+  const zone = ZONES.find(z => z.id === zoneId)
+  if (!zone) return { id: zoneId, status: 'nozone' }
+  const t0 = performance.now()
+  let col: ParsedCollision | null = null
+  try { col = parseZoneCollision(await window.ffxi.readDat(ffxiPath, zone.modelPath)) } catch (e) { return { id: zoneId, name: zone.name, status: 'readerror', error: String(e) } }
+  if (!col) return { id: zoneId, name: zone.name, status: 'nocol' }
+  const seeds = walkableSeeds(zone.id)
+  let map: ZoneMap
+  try { map = drawZoneMap(col, { style: 'clean', seeds }) } catch (e) { return { id: zoneId, name: zone.name, status: 'drawerror', error: String(e) } }
+  const tDraw = performance.now() - t0
+  const at = (x: number, z: number) => {
+    const px = Math.floor(map.pad + (x - map.bounds.minX) * map.scale), py = Math.floor(map.pad + (map.bounds.maxZ - z) * map.scale)
+    return px < 0 || py < 0 || px >= map.width || py >= map.height ? -1 : py * map.width + px
+  }
+  let seedsIn = 0, seedsOn = 0
+  for (const [x, , z] of seeds) { const i = at(x, z); if (i >= 0) { seedsIn++; if (map.reach[i]) seedsOn++ } }
+  let reachPx = 0
+  for (let i = 0; i < map.reach.length; i++) reachPx += map.reach[i]
+  const pages: { name: string; pageNo: number | null; width: number; height: number; rgba: Uint8ClampedArray }[] = []
+  const pageErrors: string[] = []
+  const otherPages: string[] = []
+  for (const path of zone.mapPaths) {
+    try {
+      const parsed = parseMinimapDat(await window.ffxi.readDat(ffxiPath, path))
+      if (!parsed) { pageErrors.push(path + ': no map block'); continue }
+      const d = describePage(parsed.name)
+      if (d.zoneId !== null && d.zoneId !== zone.id) { otherPages.push(parsed.name); continue }
+      pages.push({ name: parsed.name, pageNo: d.pageNo, width: parsed.texture.width, height: parsed.texture.height, rgba: new Uint8ClampedArray(parsed.texture.rgba) })
+    } catch (e) { pageErrors.push(path + ': ' + String(e)) }
+  }
+  pages.sort((a, b) => (a.pageNo ?? 0) - (b.pageNo ?? 0))
+  const used = pages.find(p => p.pageNo === 0) ?? pages[0] ?? null
+  const fits = pages.slice(0, 24).map(p => {
+    const a = alignToGameMap(map, p)
+    // NPCs and monster spots on the game's painted land (an independent check of the fit).
+    let onLand = 0, inPage = 0
+    if (a) {
+      const land = gameLandMask(p)
+      for (const [x, , z] of seeds) {
+        const [gx, gy] = toGamePage(a, x, z)
+        const ix = Math.floor(gx), iy = Math.floor(gy)
+        if (ix < 0 || iy < 0 || ix >= p.width || iy >= p.height) continue
+        inPage++
+        if (land[iy * p.width + ix]) onLand++
+      }
+    }
+    return { page: p.name, pageNo: p.pageNo, ok: a?.ok ?? false, fit: a ? +a.fit.toFixed(3) : 0, method: a?.method ?? null, s: a ? +a.s.toFixed(4) : 0, snapped: a?.snapped ?? false, gridFound: a?.grid.found ?? false, seedsInPage: inPage, seedsOnLand: onLand, a }
+  })
+  const usedFit = used ? fits.find(f => f.page === used.name) ?? null : null
+  // Grid squares of named NPCs against the ones a wiki gives ([name, "G-8"]).
+  let npcCheck: { name: string; wiki: string; ours: string | null; off: number | null }[] | undefined
+  if (npcs.length && usedFit?.a) {
+    const a = usedFit.a
+    const names = await npcNames(ffxiPath, zone.id)
+    const key = (n: string) => n.toLowerCase().replace(/[^a-z]/g, '')
+    const byName = new Map<string, [number, number]>()
+    for (const st of npcStations(zone.id)) { const n = names.get(st[0]); if (n && !byName.has(key(n))) byName.set(key(n), [st[1], st[3]]) }
+    npcCheck = npcs.map(([name, wiki]) => {
+      const p = byName.get(key(name))
+      if (!p) return { name, wiki, ours: null, off: null }
+      const [gx, gy] = toGamePage(a, p[0], p[1])
+      const c = Math.floor((gx - a.grid.x0) / a.grid.cell), r = Math.floor((gy - a.grid.y0) / a.grid.cell)
+      const ours = String.fromCharCode(65 + c) + '-' + (r + 1)
+      const m = wiki.match(/([A-O])-(\d+)/)
+      const off = m ? Math.max(Math.abs(m[1].charCodeAt(0) - 65 - c), Math.abs(Number(m[2]) - 1 - r)) : null
+      return { name, wiki, ours, off }
+    })
+  }
+  let image: string | undefined
+  if (thumb && used && usedFit?.a) {
+    const a = usedFit.a, W = used.width, H = used.height
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H
+    const g = cv.getContext('2d')!
+    const img = g.createImageData(W, H)
+    for (let gy = 0; gy < H; gy++) for (let gx = 0; gx < W; gx++) {
+      const o = (gy * W + gx) * 4
+      const x = (gx + 0.5 - a.ox) / a.s, z = (a.oy - gy - 0.5) / a.s
+      const i = at(x, z)
+      const r = used.rgba[o], gg = used.rgba[o + 1], b = used.rgba[o + 2]
+      if (i >= 0 && map.reach[i]) { img.data[o] = r * 0.45 + 140; img.data[o + 1] = gg * 0.45; img.data[o + 2] = b * 0.45 }
+      else { img.data[o] = r; img.data[o + 1] = gg; img.data[o + 2] = b }
+      img.data[o + 3] = 255
+    }
+    g.putImageData(img, 0, 0)
+    g.fillStyle = '#0c0'
+    for (const [x, , z] of seeds) { const [px, py] = toGamePage(a, x, z); g.fillRect(px - 1, py - 1, 2, 2) }
+    image = cv.toDataURL('image/png')
+  }
+  return {
+    id: zone.id, name: zone.name, status: 'ok', ms: Math.round(performance.now() - t0), drawMs: Math.round(tDraw),
+    triangles: map.triangles, floors: map.floors, plants: map.plants, size: [map.width, map.height], scale: +map.scale.toFixed(3),
+    reachable: +map.reachable.toFixed(3), reachPx, seeds: seeds.length, seedsIn, seedsOn,
+    pageCount: pages.length, mapPaths: zone.mapPaths.length, pageErrors, otherPages,
+    used: usedFit ? { ...usedFit, a: undefined } : null,
+    best: fits.length ? (({ a: _a, ...f }) => f)(fits.reduce((p, q) => (q.fit > p.fit ? q : p))) : null,
+    fits: fits.map(({ a: _a, ...f }) => f),
+    image, npcCheck,
+  }
+}
+if (CENSUS) Object.assign(window, { __mapSweep: mapSweep, __mapZones: () => ZONES.map(z => [z.id, z.name, z.mapPaths.length]) })
 
 /** Fit scales to the viewport; the fixed steps are for reading fine labels. */
 type Zoom = 'fit' | 1 | 2
