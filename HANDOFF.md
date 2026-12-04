@@ -3830,7 +3830,7 @@ rather than solved.
         (0/12 at 0.3, drawn bigger than the page) and Yhoator Jungle
         (1/4). Wiki NPC squares for 22 zones: scratchpad
         sweep/wiki-npcs.txt (not in the repo).
-    - **Zones with no game map, 2026-12-03 (uncommitted).**
+    - **Zones with no game map, 2026-12-03 (86f28d4).**
       - The placeholder plates were never shown: no zone lists one (they
         were kept out of EXTRA_MAP_PATHS). What was wrong instead: Maps
         listed only zones with pages, so 89 zones couldn't be drawn at all
@@ -3850,6 +3850,26 @@ rather than solved.
         read the eight ROM folders the table uses. 56 zones reach nothing
         from their NPC and monster spots (arenas, Ceizak, Ruhotz, Mount
         Kamihr...), so the page shows every floor.
+    - **Every map page in the install, 2026-12-03 (uncommitted).** A scan of
+      all 52,860 DATs for a map header (`m_` at 0, the texture name at
+      0x31; scratchpad mapscan.cjs) found 1,369 pages. New: 90 pages for 39
+      zones, added to `EXTRA_MAP_PATHS`: Abyssea (9) and Dynamis (10,
+      `dl_data`, ROM/242-267), Adoulin (`ex5_datam`, ROM/293-318),
+      Escha and Reisenjima (`gf_data`, ROM/333-342), Whitegate's newer
+      page with icons (ROM/169/9). Abyssea - Grauberg and Dynamis -
+      Xarcabard had only their twin's page; now their own.
+      - Fit (sweep of the 39): 30 fit. The Abyssea and Dynamis fields at
+        0.2, the Dynamis cities at 0.8, Adoulin's fields at 0.2-0.4,
+        Escha, Reisenjima. Dynamis - Jeuno fits at 1.5 on a page of
+        Ru'Lude Gardens only (looks right, not NPC-checked). Don't fit: the
+        four Gates, Outer Ra'Kaznar and its [U], Inner Court, Cirdas
+        Caverns [U], Leafallia.
+      - Every ROM/17 and ROM/18 page the table doesn't list is a
+        placeholder plate or a duplicate; zone 286 has a page but no row.
+      - 53 zones still have no page: the arenas, Cloisters and Heavens
+        Tower (placeholders only), Apollyon, Temenos, the Spires, Mog
+        Garden, the Dynamis [D] cities, Mount Kamihr, Reisenjima Henge and
+        Sanctorium, other instanced areas.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

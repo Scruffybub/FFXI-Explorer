@@ -41,25 +41,47 @@ function splitCsvLine(line: string): string[] {
 }
 
 /**
- * Map pages the zone table leaves out (found by the map sweep, 2026-12-02:
- * every map-holding folder read and each page matched to its zone by its
- * texture name). Windurst Waters' own three pages, Ve'Lugannon Palace's
- * floors, the ships' and airships' route maps, and a few dungeon pages.
- * Pages already listed are not repeated, and the game's placeholder plates
- * ("Dummy Map", "NO MAP": Heavens Tower, the Cloisters, the arenas and
- * twenty-odd more) are left out.
+ * Map pages the zone table leaves out, matched to their zone by texture name
+ * (the map sweep). 2026-12-02, the folders the table uses: Windurst Waters'
+ * own three pages, Ve'Lugannon Palace's floors, the ships' and airships'
+ * route maps, a few dungeon pages. 2026-12-03, every DAT in the install
+ * (scratchpad mapscan.cjs, 52,860 files): Abyssea and Dynamis (dl_data),
+ * Adoulin (ex5_datam), Escha and Reisenjima (gf_data), Whitegate's newer
+ * page. Pages already listed are not repeated, and the game's placeholder
+ * plates ("Dummy Map", "NO MAP": Heavens Tower, the Cloisters, the arenas
+ * and twenty-odd more, all in ROM/17 and ROM/18) are left out.
  */
+const seq = (folder: number, first: number, last: number) =>
+  Array.from({ length: last - first + 1 }, (_, i) => `ROM/${folder}/${first + i}.DAT`)
 const EXTRA_MAP_PATHS: Record<number, string[]> = {
   4: ['ROM/283/77.DAT'],
+  15: ['ROM/242/60.DAT'],
+  39: ['ROM/267/118.DAT'],
+  40: ['ROM/267/119.DAT'],
+  41: ['ROM/267/120.DAT'],
+  42: ['ROM/267/121.DAT', 'ROM/267/122.DAT', 'ROM/267/123.DAT'],
+  45: ['ROM/242/61.DAT'],
   46: ['ROM/284/15.DAT'],
   47: ['ROM/284/16.DAT'],
+  50: ['ROM/169/9.DAT'],
   58: ['ROM/284/46.DAT'],
   59: ['ROM/284/47.DAT'],
+  132: ['ROM/242/62.DAT'],
+  134: ['ROM/267/116.DAT'],
+  135: ['ROM/267/117.DAT'],
   140: ['ROM/17/52.DAT'],
   142: ['ROM/17/54.DAT'],
   161: ['ROM/17/101.DAT'],
   165: ['ROM/17/107.DAT', 'ROM/17/108.DAT', 'ROM/17/109.DAT', 'ROM/17/110.DAT'],
-  177: ['ROM/283/35.DAT', 'ROM/283/36.DAT', 'ROM/283/37.DAT', 'ROM/283/38.DAT', 'ROM/283/39.DAT', 'ROM/283/40.DAT', 'ROM/283/41.DAT', 'ROM/283/42.DAT'],
+  177: seq(283, 35, 42),
+  185: ['ROM/267/112.DAT'],
+  186: ['ROM/267/113.DAT'],
+  187: ['ROM/267/114.DAT'],
+  188: ['ROM/267/115.DAT'],
+  215: ['ROM/254/56.DAT'],
+  216: ['ROM/254/57.DAT'],
+  217: ['ROM/254/58.DAT'],
+  218: ['ROM/258/125.DAT'],
   220: ['ROM/18/53.DAT'],
   221: ['ROM/18/54.DAT'],
   223: ['ROM/18/55.DAT'],
@@ -67,6 +89,27 @@ const EXTRA_MAP_PATHS: Record<number, string[]> = {
   225: ['ROM/18/57.DAT'],
   226: ['ROM/283/67.DAT'],
   238: ['ROM/18/69.DAT', 'ROM/18/84.DAT', 'ROM/18/85.DAT'],
+  253: ['ROM/258/126.DAT'],
+  254: ['ROM/258/127.DAT'],
+  262: ['ROM/293/0.DAT'],
+  263: ['ROM/302/66.DAT'],
+  264: seq(302, 67, 77),
+  265: ['ROM/293/1.DAT'],
+  266: ['ROM/302/78.DAT'],
+  267: ['ROM/307/19.DAT'],
+  268: ['ROM/293/2.DAT', 'ROM/293/3.DAT'],
+  269: ['ROM/293/4.DAT', 'ROM/293/5.DAT'],
+  270: ['ROM/293/6.DAT', 'ROM/293/7.DAT'],
+  271: seq(293, 8, 25),
+  272: ['ROM/302/79.DAT', 'ROM/302/80.DAT'],
+  273: ['ROM/307/20.DAT', 'ROM/307/21.DAT'],
+  274: ['ROM/311/108.DAT', 'ROM/311/109.DAT'],
+  275: seq(311, 110, 125),
+  276: ['ROM/318/101.DAT', 'ROM/318/102.DAT'],
+  281: ['ROM/307/22.DAT'],
+  288: ['ROM/333/8.DAT'],
+  289: ['ROM/337/37.DAT'],
+  291: ['ROM/342/69.DAT'],
 }
 
 /**
