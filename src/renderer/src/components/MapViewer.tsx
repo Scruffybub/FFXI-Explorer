@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseMinimapDat, parseZoneCollision, type ParsedCollision } from '../lib/ffxi-dat'
 import { drawZoneMap, type MapStyle, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
-import { alignToGameMap, gameLandMask, toGamePage, type Alignment } from '../lib/mapAlign'
+import { alignToGameMap, gameFootprint, gameLandMask, toGamePage, type Alignment } from '../lib/mapAlign'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
 import { npcNames, npcStations } from '../lib/npcStations'
@@ -126,7 +126,8 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
   const fits = pages.slice(0, 24).map(p => {
     const a = alignToGameMap(map, p)
     // NPCs and monster spots on the game's painted land (an independent check of the fit).
-    let onLand = 0, inPage = 0
+    let onLand = 0, inPage = 0, inFoot = 0
+    const foot = gameFootprint(p)
     if (a) {
       const land = gameLandMask(p)
       for (const [x, , z] of seeds) {
@@ -135,9 +136,10 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
         if (ix < 0 || iy < 0 || ix >= p.width || iy >= p.height) continue
         inPage++
         if (land[iy * p.width + ix]) onLand++
+        if (foot[iy * p.width + ix]) inFoot++
       }
     }
-    return { page: p.name, pageNo: p.pageNo, ok: a?.ok ?? false, fit: a ? +a.fit.toFixed(3) : 0, method: a?.method ?? null, s: a ? +a.s.toFixed(4) : 0, snapped: a?.snapped ?? false, gridFound: a?.grid.found ?? false, seedsInPage: inPage, seedsOnLand: onLand, a }
+    return { page: p.name, pageNo: p.pageNo, ok: a?.ok ?? false, fit: a ? +a.fit.toFixed(3) : 0, method: a?.method ?? null, s: a ? +a.s.toFixed(4) : 0, snapped: a?.snapped ?? false, onDrawn: a ? +a.onDrawn.toFixed(2) : 0, onRose: a ? +a.onRose.toFixed(2) : 0, gridFound: a?.grid.found ?? false, seedsInPage: inPage, seedsOnLand: onLand, seedsInFoot: inFoot, a, foot }
   })
   const usedFit = used ? fits.find(f => f.page === used.name) ?? null : null
   // Grid squares of named NPCs against the ones a wiki gives ([name, "G-8"]).
@@ -160,8 +162,11 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
     })
   }
   let image: string | undefined
-  if (thumb && used && usedFit?.a) {
-    const a = usedFit.a, W = used.width, H = used.height
+  // The picture shows the page that fits best (page 1 when none has a fit).
+  const shownFit = fits.filter(f => f.a).reduce<typeof fits[number] | null>((p, q) => (!p || q.fit > p.fit ? q : p), null)
+  const shown = shownFit ? pages.find(p => p.name === shownFit.page) ?? null : null
+  if (thumb && shown && shownFit?.a) {
+    const a = shownFit.a, W = shown.width, H = shown.height
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H
     const g = cv.getContext('2d')!
     const img = g.createImageData(W, H)
@@ -169,8 +174,9 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
       const o = (gy * W + gx) * 4
       const x = (gx + 0.5 - a.ox) / a.s, z = (a.oy - gy - 0.5) / a.s
       const i = at(x, z)
-      const r = used.rgba[o], gg = used.rgba[o + 1], b = used.rgba[o + 2]
+      const r = shown.rgba[o], gg = shown.rgba[o + 1], b = shown.rgba[o + 2]
       if (i >= 0 && map.reach[i]) { img.data[o] = r * 0.45 + 140; img.data[o + 1] = gg * 0.45; img.data[o + 2] = b * 0.45 }
+      else if (shownFit.foot[gy * W + gx]) { img.data[o] = r * 0.7; img.data[o + 1] = gg * 0.8; img.data[o + 2] = b * 0.7 + 70 }
       else { img.data[o] = r; img.data[o + 1] = gg; img.data[o + 2] = b }
       img.data[o + 3] = 255
     }
@@ -184,9 +190,9 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
     triangles: map.triangles, floors: map.floors, plants: map.plants, size: [map.width, map.height], scale: +map.scale.toFixed(3),
     reachable: +map.reachable.toFixed(3), reachPx, seeds: seeds.length, seedsIn, seedsOn,
     pageCount: pages.length, mapPaths: zone.mapPaths.length, pageErrors, otherPages,
-    used: usedFit ? { ...usedFit, a: undefined } : null,
-    best: fits.length ? (({ a: _a, ...f }) => f)(fits.reduce((p, q) => (q.fit > p.fit ? q : p))) : null,
-    fits: fits.map(({ a: _a, ...f }) => f),
+    used: usedFit ? { ...usedFit, a: undefined, foot: undefined } : null,
+    best: fits.length ? (({ a: _a, foot: _f, ...f }) => f)(fits.reduce((p, q) => (q.fit > p.fit ? q : p))) : null,
+    fits: fits.map(({ a: _a, foot: _f, ...f }) => f),
     image, npcCheck,
   }
 }

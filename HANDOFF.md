@@ -3801,6 +3801,35 @@ rather than solved.
         (14 and 12 of 15 NPCs) and still score under the bar, and Mhaura
         is wrong (2 of 15) at a similar score, so the score alone can't
         tell them apart. Placeholder plates should say "no game map".
+    - **Towns, 2026-12-03 (uncommitted).** 138 zones fit (120 before, none
+      lost); NPC check 192 of 249 in the wiki's square, 29 one off.
+      - The game draws nearly every map at 0.2 (fields), 0.4 (dungeons) or
+        0.8 (towns): 108 of the 120 passing fits. When no round scale
+        passes, the best of those three rescues the fit if it scores
+        within 85% (STANDARD_PREFER) and clears 0.2 (STANDARD_OK). It
+        never overrides a fit that passes: Yhoator, Yuhtunga and Yahse
+        were pulled to 0.4 that way, none of their NPCs right.
+      - What the page draws (mapAlign `gameDrawing`): the ink less the
+        grid lines, thickened 2 px, the plain paper flooded from the
+        grid's edge; what's left, in pieces at least a quarter of the
+        biggest. A rescued fit needs half our ground on it, any outline
+        fit a tenth (`onDrawn`): the Promyvions, Onzozo and Ghoyu's
+        Reverie fit at 0.4-0.8 drawn far bigger than the page.
+      - The compass rose (a piece 1.5-3.5 cells, about square, in a
+        bottom corner): a fit with over 5% of our ground on it is
+        rejected (`onRose`; good fits are all at 0). The Boyahda Tree,
+        Ruhotz, Ifrit's Cauldron, Castle Oztroja and Ru'Avitau had shrunk
+        onto it.
+      - All twelve towns that failed now fit, NPC-checked: Mhaura 15/15,
+        Port Jeuno 12/12, Ru'Lude 12/12, Selbina 14/15, Lower Jeuno 12/15,
+        Port Windurst 11/12, Port San d'Oria 10/12, Upper Jeuno 9/12,
+        Kazham 8/10, Norg 8/9; Chateau d'Oraguille by eye. Also Qufim,
+        Lufaise, Behemoth's Dominion, Valley of Sorrows, Bhaflau,
+        Abdhaljs Isle, Riverne B01.
+      - Wrong and still accepted (from before): Yahse Hunting Grounds
+        (0/12 at 0.3, drawn bigger than the page) and Yhoator Jungle
+        (1/4). Wiki NPC squares for 22 zones: scratchpad
+        sweep/wiki-npcs.txt (not in the repo).
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

@@ -56,6 +56,10 @@ export interface Alignment {
   snapped: boolean
   /** Its score, 0-1: overlap (land) or how well the outlines agree both ways (outline). */
   fit: number
+  /** Share of our walkable ground on what the game's page draws (gameFootprint; outline fits only, else 1). */
+  onDrawn: number
+  /** Share of our walkable ground on the page's compass rose (gameDrawing). */
+  onRose: number
   /** Whether the score is good enough to trust. */
   ok: boolean
   grid: GameGrid
@@ -85,6 +89,24 @@ const FIELD_SCALE = 0.2
  * pixel per yalm), and a free scale search on outlines wandered (1.34).
  */
 const ROUND_SCALES = [0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 0.8, 1, 1.2, 1.25, 1.5, 1.6, 2]
+/**
+ * The scales the game draws nearly all its maps at (the map sweep,
+ * 2026-12-03: 108 of the 120 fits that passed): fields 0.2, dungeons 0.4,
+ * towns 0.8. One of them is taken over another round scale unless that
+ * scores clearly better (STANDARD_PREFER), and passes at a lower score
+ * (STANDARD_OK): Selbina, Lower Jeuno, Port Jeuno and Port Windurst fit
+ * at 0.8 with 0.22-0.29, their NPCs in the wiki's squares, while the
+ * wrong fits (Mhaura 1.6, Kazham 1.6, Upper Jeuno 1.25) were all at
+ * other scales.
+ */
+const STANDARD_SCALES = [0.2, 0.4, 0.8]
+const STANDARD_PREFER = 0.85
+const STANDARD_OK = 0.2
+/** Share of our ground on the page's drawing a rescued fit needs, and any outline fit. */
+const ON_DRAWN_RESCUE = 0.5
+const ON_DRAWN_MIN = 0.1
+/** Share of our ground on the compass rose that rejects a fit (it sits on the rose, not the place). */
+const ON_ROSE_MAX = 0.05
 
 /** How much warmer (R - B) than the paper the coast band is. */
 const BAND = 22
@@ -127,7 +149,7 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
   if (!snapped && method === 'outline' && fit.score) {
     const full = fit.score, coarse = fit.coarse ?? fit.score
     const inner = grid.cell * CELLS, b = map.bounds
-    let pick: Fit | null = null
+    let pick: Fit | null = null, pickStd: Fit | null = null
     for (const sc of ROUND_SCALES) {
       const ox0 = grid.x0 - sc * b.minX - 20, ox1 = grid.x0 + inner - sc * b.maxX + 20
       const oy0 = grid.y0 + sc * b.maxZ - 20, oy1 = grid.y0 + inner + sc * b.minZ + 20
@@ -149,14 +171,47 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
           }
         }
         if (!pick || at.v > pick.v) pick = { s: sc, ox: at.ox, oy: at.oy, v: at.v }
+        if (STANDARD_SCALES.includes(sc) && (!pickStd || at.v > pickStd.v)) pickStd = { s: sc, ox: at.ox, oy: at.oy, v: at.v }
       }
     }
+    // A standard scale rescues a fit that fails at every other: it doesn't
+    // override one that passes (Yhoator and Yuhtunga Jungle and Yahse Hunting
+    // Grounds pass at 0.3 and 0.25, and at 0.4 none of their NPCs land in
+    // the wiki's squares).
+    if (pickStd && pick && pick.v < OUTLINE_OK && pickStd.v >= pick.v * STANDARD_PREFER) pick = pickStd
     if (pick) { fit = pick; snapped = true }
   }
   const { s, ox, oy } = fit
+  // How much of our walkable ground lands on what the page draws. A fit
+  // that passes only by the standard scale's lower bar must be mostly on it
+  // (ON_DRAWN_RESCUE): the Promyvions, Labyrinth of Onzozo and Ghoyu's
+  // Reverie fit at 0.4-0.8 drawn far bigger than the page, Ruhotz
+  // Silvermines, The Boyahda Tree and Riverne A01 shrank onto the compass
+  // rose. Any outline fit with almost nothing on it (ON_DRAWN_MIN) is on
+  // the compass or a label. Land fits are judged by the land already.
+  let onDrawn = 1, onRose = 0
+  {
+    const { foot, compass } = gameDrawing(page)
+    let on = 0, rose = 0, all = 0
+    const step = Math.max(1, Math.round(Math.sqrt(map.reach.length / 20000)))
+    for (let y = 0; y < map.height; y += step) for (let x = 0; x < map.width; x += step) {
+      if (!map.reach[y * map.width + x]) continue
+      const wx = map.bounds.minX + (x + 0.5 - map.pad) / map.scale, wz = map.bounds.maxZ - (y + 0.5 - map.pad) / map.scale
+      const gx = Math.floor(ox + s * wx), gy = Math.floor(oy - s * wz)
+      all++
+      if (gx >= 0 && gy >= 0 && gx < W && gy < H) { if (foot[gy * W + gx]) on++; if (compass[gy * W + gx]) rose++ }
+    }
+    if (method === 'outline') onDrawn = all ? on / all : 0
+    onRose = all ? rose / all : 0
+  }
+  const rescued = method === 'outline' && fit.v < OUTLINE_OK
   const inner = grid.cell * CELLS
   return {
-    s, ox, oy, method, snapped, fit: fit.v, ok: fit.v >= (method === 'land' ? LAND_OK : OUTLINE_OK), grid,
+    s, ox, oy, method, snapped, fit: fit.v, grid,
+    onDrawn, onRose,
+    ok: onRose < ON_ROSE_MAX && (method === 'land'
+      ? fit.v >= LAND_OK
+      : fit.v >= (STANDARD_SCALES.includes(s) ? STANDARD_OK : OUTLINE_OK) && onDrawn >= (rescued ? ON_DRAWN_RESCUE : ON_DRAWN_MIN)),
     frame: {
       minX: (grid.x0 - ox) / s, maxX: (grid.x0 + inner - ox) / s,
       maxZ: (oy - grid.y0) / s, minZ: (oy - grid.y0 - inner) / s,
@@ -328,6 +383,98 @@ function distanceMap(mask: Uint8Array, W: number, H: number, cap: number): Float
     d[i] = Math.min(v, cap)
   }
   return d
+}
+
+/**
+ * What the game's page draws as the place itself (towns, 2026-12-03): the
+ * ink thickened by `close` pixels to shut small gaps, then the plain paper
+ * flooded from outside the grid; whatever the flood can't reach, inside
+ * the grid, is drawn. Labels and the crest come out as small islands.
+ */
+export function gameFootprint(page: { width: number; height: number; rgba: ArrayLike<number> }, close = 2): Uint8Array {
+  return gameDrawing(page, close).foot
+}
+
+/**
+ * The page's drawing (gameFootprint) and its compass rose: a piece of it
+ * two to three cells across, about square, in a bottom corner of the grid
+ * (where every page has it). Fits that shrink onto the rose score well on
+ * its ink (The Boyahda Tree, Castle Oztroja, Ru'Avitau; 2026-12-03).
+ */
+export function gameDrawing(page: { width: number; height: number; rgba: ArrayLike<number> }, close = 2): { foot: Uint8Array; compass: Uint8Array } {
+  const W = page.width, H = page.height, n = W * H
+  const ink = gameInk(page)
+  const grid = findGrid(ink, W, H)
+  // The grid lines are ink too: left out, or the flood stops at every cell.
+  const onLine = (v: number, v0: number) => { const k = (v - v0) / grid.cell; return Math.abs(k - Math.round(k)) * grid.cell <= 2 }
+  const wall = new Uint8Array(n)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (!ink[y * W + x] || onLine(x, grid.x0) || onLine(y, grid.y0)) continue
+    for (let dy = -close; dy <= close; dy++) for (let dx = -close; dx <= close; dx++) {
+      const xx = x + dx, yy = y + dy
+      if (xx >= 0 && yy >= 0 && xx < W && yy < H) wall[yy * W + xx] = 1
+    }
+  }
+  const gx0 = Math.ceil(grid.x0), gy0 = Math.ceil(grid.y0)
+  const gx1 = Math.floor(grid.x0 + grid.cell * CELLS), gy1 = Math.floor(grid.y0 + grid.cell * CELLS)
+  const inGrid = (x: number, y: number) => x >= gx0 && y >= gy0 && x < gx1 && y < gy1
+  const out = new Uint8Array(n), queue = new Int32Array(n)
+  let qn = 0
+  // Start just inside the grid's edge: the frame and its letters are ink.
+  for (let x = gx0; x < gx1; x++) for (const y of [gy0 + 2, gy1 - 3]) { const i = y * W + x; if (!wall[i] && !out[i]) { out[i] = 1; queue[qn++] = i } }
+  for (let y = gy0; y < gy1; y++) for (const x of [gx0 + 2, gx1 - 3]) { const i = y * W + x; if (!wall[i] && !out[i]) { out[i] = 1; queue[qn++] = i } }
+  for (let qi = 0; qi < qn; qi++) {
+    const i = queue[qi], x = i % W, y = (i - x) / W
+    for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+      if (!inGrid(nx, ny)) continue
+      const j = ny * W + nx
+      if (out[j] || wall[j]) continue
+      out[j] = 1
+      queue[qn++] = j
+    }
+  }
+  const foot = new Uint8Array(n)
+  for (let y = gy0; y < gy1; y++) for (let x = gx0; x < gx1; x++) if (!out[y * W + x]) foot[y * W + x] = 1
+  // Only the big pieces: the compass rose, the banner and labels are small islands.
+  const label = new Int32Array(n), sizes: number[] = [0]
+  for (let i = 0; i < n; i++) {
+    if (!foot[i] || label[i]) continue
+    const id = sizes.length
+    let size = 0, qn2 = 0
+    label[i] = id; queue[qn2++] = i
+    for (let qi = 0; qi < qn2; qi++) {
+      const k = queue[qi], x = k % W
+      size++
+      for (const j of [x + 1 < W ? k + 1 : -1, x > 0 ? k - 1 : -1, k + W < n ? k + W : -1, k - W]) {
+        if (j < 0 || !foot[j] || label[j]) continue
+        label[j] = id; queue[qn2++] = j
+      }
+    }
+    sizes.push(size)
+  }
+  // Each piece's box, to find the rose.
+  const bx0 = new Int32Array(sizes.length).fill(W), by0 = new Int32Array(sizes.length).fill(H), bx1 = new Int32Array(sizes.length), by1 = new Int32Array(sizes.length)
+  for (let i = 0; i < n; i++) {
+    const id = label[i]; if (!id) continue
+    const x = i % W, y = (i - x) / W
+    if (x < bx0[id]) bx0[id] = x; if (x > bx1[id]) bx1[id] = x; if (y < by0[id]) by0[id] = y; if (y > by1[id]) by1[id] = y
+  }
+  const isRose = new Uint8Array(sizes.length)
+  const c = grid.cell
+  for (let id = 1; id < sizes.length; id++) {
+    const w = bx1[id] - bx0[id] + 1, h = by1[id] - by0[id] + 1
+    const cx = (bx0[id] + bx1[id]) / 2, cy = (by0[id] + by1[id]) / 2
+    if (w < 1.5 * c || w > 3.5 * c || h < 1.5 * c || h > 3.5 * c || w / h < 0.6 || w / h > 1.6) continue
+    if (cy < gy0 + 0.6 * (gy1 - gy0)) continue
+    if (cx > gx0 + 0.3 * (gx1 - gx0) && cx < gx0 + 0.7 * (gx1 - gx0)) continue
+    isRose[id] = 1
+  }
+  const compass = new Uint8Array(n)
+  for (let i = 0; i < n; i++) if (isRose[label[i]]) { compass[i] = 1; foot[i] = 0 }
+  let biggest = 0
+  for (let id = 1; id < sizes.length; id++) if (!isRose[id]) biggest = Math.max(biggest, sizes[id])
+  for (let i = 0; i < n; i++) if (foot[i] && sizes[label[i]] < biggest * 0.25) foot[i] = 0
+  return { foot, compass }
 }
 
 /** The game's land mask, for overlays (census). */
