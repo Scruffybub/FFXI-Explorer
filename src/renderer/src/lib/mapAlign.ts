@@ -66,7 +66,12 @@ export interface Alignment {
 /** Scores to trust: land overlap, and outline agreement (Bastok Markets, 2026-11-24). */
 const LAND_OK = 0.5
 const OUTLINE_OK = 0.3
-interface Fit { s: number; ox: number; oy: number; v: number; score?: (s: number, ox: number, oy: number) => number }
+interface Fit {
+  s: number; ox: number; oy: number; v: number
+  score?: (s: number, ox: number, oy: number) => number
+  /** The same score from a few hundred points: for wide searches, refined with score after. */
+  coarse?: (s: number, ox: number, oy: number) => number
+}
 /**
  * The game draws its field maps at one scale: West Ronfaure, East Ronfaure
  * and South Gustaberg fitted freely at 0.2024, 0.2018 and 0.2010 game pixels
@@ -79,7 +84,7 @@ const FIELD_SCALE = 0.2
  * scale: towns are drawn larger (Bastok Markets, by its two exits, about one
  * pixel per yalm), and a free scale search on outlines wandered (1.34).
  */
-const ROUND_SCALES = [0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 0.8, 1, 1.2, 1.25, 1.5, 1.6, 2]
+const ROUND_SCALES = [0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 0.8, 1, 1.2, 1.25, 1.5, 1.6, 2]
 
 /** How much warmer (R - B) than the paper the coast band is. */
 const BAND = 22
@@ -94,7 +99,8 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
   let method: Alignment['method'] = 'land'
   if (!fit || fit.v < LAND_OK) {
     const out = outlineFit(map, W, H, ink, grid)
-    if (out && (!fit || out.v > fit.v * 0.6)) { fit = out; method = 'outline' }
+    // The outline fit when the land one fails: if it scores near it, or clears its own bar.
+    if (out && (!fit || out.v > fit.v * 0.6 || out.v >= OUTLINE_OK)) { fit = out; method = 'outline' }
   }
   if (!fit) return null
   let snapped = false
@@ -115,26 +121,35 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
     if (at.v >= fit.v * 0.9) { fit = { s: s0, ox: at.ox, oy: at.oy, v: at.v }; snapped = true }
   }
   // An outline fit that didn't snap: the best of the round scales instead.
+  // Searched with the coarse score (a few hundred points), the best few
+  // places of each scale then refined with the full one (2026-12-02: the
+  // full score everywhere took up to ten seconds a page).
   if (!snapped && method === 'outline' && fit.score) {
+    const full = fit.score, coarse = fit.coarse ?? fit.score
     const inner = grid.cell * CELLS, b = map.bounds
     let pick: Fit | null = null
     for (const sc of ROUND_SCALES) {
       const ox0 = grid.x0 - sc * b.minX - 20, ox1 = grid.x0 + inner - sc * b.maxX + 20
       const oy0 = grid.y0 + sc * b.maxZ - 20, oy1 = grid.y0 + inner + sc * b.minZ + 20
       if (ox1 < ox0 || oy1 < oy0) continue
-      let at = { ox: 0, oy: 0, v: -1 }
+      const cands: { ox: number; oy: number; v: number }[] = []
       for (let ox = ox0; ox <= ox1; ox += 3) for (let oy = oy0; oy <= oy1; oy += 3) {
-        const v = fit.score(sc, ox, oy)
-        if (v > at.v) at = { ox, oy, v }
-      }
-      for (const [reach, d] of [[3, 1], [1, 0.25]] as const) {
-        const start = at
-        for (let ox = start.ox - reach; ox <= start.ox + reach + 1e-9; ox += d) for (let oy = start.oy - reach; oy <= start.oy + reach + 1e-9; oy += d) {
-          const v = fit.score(sc, ox, oy)
-          if (v > at.v) at = { ox, oy, v }
+        const v = coarse(sc, ox, oy)
+        if (cands.length < 8 || v > cands[cands.length - 1].v) {
+          cands.push({ ox, oy, v }); cands.sort((p, q) => q.v - p.v); if (cands.length > 8) cands.pop()
         }
       }
-      if (!pick || at.v > pick.v) pick = { s: sc, ox: at.ox, oy: at.oy, v: at.v }
+      for (const c of cands) {
+        let at = { ox: c.ox, oy: c.oy, v: full(sc, c.ox, c.oy) }
+        for (const [reach, d] of [[3, 1], [1, 0.25]] as const) {
+          const start = at
+          for (let ox = start.ox - reach; ox <= start.ox + reach + 1e-9; ox += d) for (let oy = start.oy - reach; oy <= start.oy + reach + 1e-9; oy += d) {
+            const v = full(sc, ox, oy)
+            if (v > at.v) at = { ox, oy, v }
+          }
+        }
+        if (!pick || at.v > pick.v) pick = { s: sc, ox: at.ox, oy: at.oy, v: at.v }
+      }
     }
     if (pick) { fit = pick; snapped = true }
   }
@@ -252,6 +267,10 @@ function outlineFit(map: ZoneMap, W: number, H: number, ink: Uint8Array, grid: G
     return p + r > 0 ? (2 * p * r) / (p + r) : 0
   }
   const oc = sample(ours, 300), tc = sample(theirs, 300)
+  // Every 4 pixels at every 2%. A coarse-to-fine version (every 6-8 pixels
+  // with a looser tolerance first) halved the time but lost fits by a few
+  // points on the full sweep (Batallia Downs [S], Misareaux Coast, two
+  // dungeons; 2026-12-02), so the wide search stays exhaustive.
   const best: Fit[] = []
   for (let s = (0.25 * inner) / span; s <= (1.05 * inner) / span; s *= 1.02) {
     const ox0 = grid.x0 - s * minX - 10, ox1 = grid.x0 + inner - s * maxX + 10
@@ -279,7 +298,7 @@ function outlineFit(map: ZoneMap, W: number, H: number, ink: Uint8Array, grid: G
     }
     if (cur.v > top.v) top = cur
   }
-  return { ...top, score: (sc, ox, oy) => score(of, tf, sc, ox, oy) }
+  return { ...top, score: (sc, ox, oy) => score(of, tf, sc, ox, oy), coarse: (sc, ox, oy) => score(oc, tc, sc, ox, oy) }
 }
 
 /** Distance (pixels, chamfer 1 / 1.4) to the nearest set pixel, capped. */

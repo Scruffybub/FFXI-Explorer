@@ -61,6 +61,8 @@ export interface ZoneMap {
   ink: Uint8Array
 }
 
+/** The collision's ground code for deep water: drawn as water, never walkable. */
+const DEEP_WATER = 9
 /** How upright a triangle must be to count as floor: about 60 degrees of slope at most. */
 const FLOOR = 0.5
 /**
@@ -156,7 +158,16 @@ interface Trace {
  * The plan of one zone. `maxSize` caps the longer side in pixels; `seeds`
  * are walkable places (raw DAT x, y, z) the reachable ground grows from.
  */
-export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxSize?: number; seeds?: Seed[]; frame?: Bounds } = {}): ZoneMap {
+export function drawZoneMap(col: ParsedCollision, opts: {
+  style?: MapStyle; maxSize?: number; seeds?: Seed[]; frame?: Bounds
+  /**
+   * Count deep water as ground, for fitting to the game's map only: its
+   * plates paint rivers, canals and harbours as part of the land
+   * (Carpenters' Landing, Windurst Waters [S], Misareaux Coast fit only
+   * that way; the map sweep, 2026-12-02). The page drawn leaves it out.
+   */
+  deepWater?: boolean
+} = {}): ZoneMap {
   const style = opts.style ?? 'clean'
   const maxSize = TESTF()?.size ?? opts.maxSize ?? 2048
   const seeds = opts.seeds ?? []
@@ -181,7 +192,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
   }
   if (!floors) throw new Error('This zone has no walkable ground in its collision data.')
   const plants = leaveOutPlants(col, kind)
-  const meshReached = meshReach(col, kind, seeds)
+  const meshReached = meshReach(col, kind, seeds, !!opts.deepWater)
 
   // A coarse first trace finds the reachable ground; the page frames it.
   // Or a given world rectangle, edge to edge with no padding (mapAlign: the
@@ -190,7 +201,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
   const pad = opts.frame ? 0 : PAD
   if (opts.frame) area = opts.frame
   else if (seeds.length) {
-    const coarse = trace(col, kind, all, 768, seeds, PAD, meshReached)
+    const coarse = trace(col, kind, all, 768, seeds, PAD, meshReached, !!opts.deepWater)
     const r: Bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
     for (let i = 0; i < coarse.reach.length; i++) {
       if (!coarse.reach[i]) continue
@@ -204,7 +215,7 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
       }
     }
   }
-  const tr = trace(col, kind, area, maxSize, seeds, pad, meshReached)
+  const tr = trace(col, kind, area, maxSize, seeds, pad, meshReached, !!opts.deepWater)
   const { width, height, top, ground, reach, walled, cliff, steep } = tr
   const unitsPerPx = 1 / tr.scale
 
@@ -335,7 +346,9 @@ export function drawZoneMap(col: ParsedCollision, opts: { style?: MapStyle; maxS
 const PAD = 8
 
 /** Rasterises the floors and walls over `b` at up to `maxSize` pixels, and grows the reachable ground from `seeds`. */
-function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: number, seeds: Seed[], PAD = 8, meshReached?: Uint8Array): Trace {
+function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: number, seeds: Seed[], PAD = 8, meshReached?: Uint8Array, deepWater = false): Trace {
+  // The ground code the walk won't step on (none when deep water counts).
+  const deep = deepWater ? -1 : DEEP_WATER
   const v = col.vertices, ix = col.indices
   const triangles = kind.length
   const spanX = b.maxX - b.minX, spanZ = b.maxZ - b.minZ
@@ -424,7 +437,10 @@ function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: numbe
   const walled = (i: number, h: number) => wallLo[i] < h - 0.5 && wallHi[i] > h - 2
 
   // Reachable ground: from the seeds, to neighbours no more than a step apart,
-  // never onto steep ground or through a wall.
+  // never onto steep ground, deep water or through a wall. Deep water (ground
+  // DEEP_WATER) can't be walked: Mhaura's harbour is a flat sheet of it two
+  // units below the pier, and the walk spread over all of it (the map sweep,
+  // 2026-12-02), drawing blocks the game's map doesn't have.
   const reach = new Uint8Array(n)
   const climb = Math.max(1, 1.2 / scale)
   const queue = new Int32Array(n)
@@ -434,18 +450,18 @@ function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: numbe
     if (x < 0 || y < 0 || x >= width || y >= height) continue
     const i = y * width + x
     // Only a seed standing on the top floor there (within a few units of it).
-    if (reach[i] || top[i] === Infinity || Math.abs(top[i] - sy) > 6) continue
+    if (reach[i] || top[i] === Infinity || Math.abs(top[i] - sy) > 6 || ground[i] === deep) continue
     reach[i] = 1
     queue[qn++] = i
   }
   // Ground reached through the triangles counts too: a path one or two
   // pixels wide that the pixel walk can't squeeze through (La Theine's ways
   // down into its canyons, 2026-12-02).
-  for (let i = 0; i < n; i++) if (viaMesh[i] && !reach[i] && top[i] !== Infinity) { reach[i] = 1; queue[qn++] = i }
+  for (let i = 0; i < n; i++) if (viaMesh[i] && !reach[i] && top[i] !== Infinity && ground[i] !== deep) { reach[i] = 1; queue[qn++] = i }
   for (let qi = 0; qi < qn; qi++) {
     const i = queue[qi], x = i % width, h = top[i]
     for (const j of [x + 1 < width ? i + 1 : -1, x > 0 ? i - 1 : -1, i + width < n ? i + width : -1, i - width]) {
-      if (j < 0 || reach[j] || top[j] === Infinity || Math.abs(top[j] - h) > climb || steep[j] || walled(j, top[j])) continue
+      if (j < 0 || reach[j] || top[j] === Infinity || Math.abs(top[j] - h) > climb || steep[j] || ground[j] === deep || walled(j, top[j])) continue
       reach[j] = 1
       queue[qn++] = j
     }
@@ -525,12 +541,12 @@ function leaveOutPlants(col: ParsedCollision, kind: Uint8Array): number {
  * meet), steep ones (normal Y over -STEEP) and plants left out. A path a
  * yalm or two wide counts however few pixels it takes on the page.
  */
-function meshReach(col: ParsedCollision, kind: Uint8Array, seeds: Seed[]): Uint8Array {
+function meshReach(col: ParsedCollision, kind: Uint8Array, seeds: Seed[], deepWater = false): Uint8Array {
   const v = col.vertices, ix = col.indices, T = kind.length
   const out = new Uint8Array(T)
   if (!seeds.length || !col.normalY) return out
   const steepLim = TESTF()?.steep ?? STEEP
-  const floor = (t: number) => kind[t] === 1 && -col.normalY![t] >= steepLim
+  const floor = (t: number) => kind[t] === 1 && -col.normalY![t] >= steepLim && (deepWater || col.terrain[t] !== DEEP_WATER)
   const q = 0.05
   const ids = new Map<string, number>()
   const vid = new Int32Array(v.length / 3)

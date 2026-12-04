@@ -3750,7 +3750,7 @@ rather than solved.
         ZoneMap now carries heights and steep.
       - Not done: separate pages for floors stacked over each other; the
         game's own path markings; checking the paths in game.
-    - **Every-zone sweep, 2026-12-02 (uncommitted).** A census hook
+    - **Every-zone sweep, 2026-12-02 (f7f18ae).** A census hook
       (`?census`: `window.__mapSweep(root, zoneId, thumb, npcs)`, MapViewer)
       draws a zone and fits it to each of its game pages without the UI;
       the harness (scratchpad sweep.cjs, analyze.cjs, npccheck.cjs,
@@ -3774,6 +3774,33 @@ rather than solved.
         big blocks, probably sea floor), wrong scale (Jeuno, Kazham, Port
         Windurst, the Promyvions, Beaucedine's free scale); (4) 17 dungeons
         fit a later page but not page 1, which is the only one tried.
+    - **Sweep fixes, 2026-12-02.**
+      - Every page: Draw fits the page being viewed; if it fails, the
+        zone's other pages one at a time (window kept responsive, progress
+        shown), and switches the page view to the one that fits. Gustav
+        Tunnel now lines up with its page 2.
+      - Deep water (ground 9) is never walkable on the page drawn
+        (Mhaura's harbour sheet, Windurst Walls' moat, Carpenters'
+        Landing's river), but the fitting draw counts it
+        (`drawZoneMap({ deepWater: true })`): the game's plates paint
+        rivers and harbours as land, and four zones only fit that way.
+        Ground 9 is walkable in the Cloister of Tides, so it can't be
+        left out of the fit everywhere.
+      - Faster fitting: the round-scale search scores with a few hundred
+        points first and refines the best 8 places per scale with the
+        full set. A coarse-to-fine wide search halved the time again but
+        lost fits by a few points on the full sweep, so it was reverted.
+      - A failing land fit no longer beats an outline fit that clears
+        its own bar; 0.2 added to the round scales.
+      - Full sweep after (before the last tweak): 120 of 122 kept, NPC
+        check unchanged (77 of 85 exact). The last tweak (8 candidates,
+        not 3) brought back Windurst Waters [S] and Ru'Avitau on a
+        rerun of the changed zones; Ghoyu's Reverie is at 0.296 against
+        the 0.3 bar.
+      - Still open (fix 3): towns. Selbina and Lower Jeuno can be right
+        (14 and 12 of 15 NPCs) and still score under the bar, and Mhaura
+        is wrong (2 of 15) at a similar score, so the score alone can't
+        tell them apart. Placeholder plates should say "no game map".
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

@@ -99,7 +99,7 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
   if (!col) return { id: zoneId, name: zone.name, status: 'nocol' }
   const seeds = walkableSeeds(zone.id)
   let map: ZoneMap
-  try { map = drawZoneMap(col, { style: 'clean', seeds }) } catch (e) { return { id: zoneId, name: zone.name, status: 'drawerror', error: String(e) } }
+  try { map = drawZoneMap(col, { style: 'clean', seeds, deepWater: true }) } catch (e) { return { id: zoneId, name: zone.name, status: 'drawerror', error: String(e) } }
   const tDraw = performance.now() - t0
   const at = (x: number, z: number) => {
     const px = Math.floor(map.pad + (x - map.bounds.minX) * map.scale), py = Math.floor(map.pad + (map.bounds.maxZ - z) * map.scale)
@@ -198,7 +198,7 @@ type Zoom = 'fit' | 1 | 2
 /** The map maker's plan of the zone (lib/mapMaker), drawn on request. */
 type Drawn =
   | { status: 'idle' }
-  | { status: 'drawing' }
+  | { status: 'drawing'; note?: string }
   | { status: 'ready'; map: ZoneMap; style: MapStyle; align: Alignment | null; alignNote: string }
   | { status: 'error'; message: string }
 
@@ -225,8 +225,11 @@ export default function MapViewer({
   const [style, setStyle] = useState<MapStyle>('clean')
   // The zone's collision, read once a zone: restyling redraws from it.
   const collision = useRef<{ zoneId: number; col: ParsedCollision | null } | null>(null)
+  // Bumped by each draw and zone change: a draw still trying pages stops when it's stale.
+  const drawToken = useRef(0)
 
   useEffect(() => {
+    drawToken.current++
     setDrawn({ status: 'idle' })
     setShowDrawn(false)
   }, [zone])
@@ -234,6 +237,7 @@ export default function MapViewer({
   /** Draws the plan from the zone's collision (lib/mapMaker). */
   const draw = async (st: MapStyle) => {
     if (!zone) return
+    const token = ++drawToken.current
     setStyle(st)
     setShowDrawn(true)
     setDrawn({ status: 'drawing' })
@@ -247,22 +251,43 @@ export default function MapViewer({
       // Let the "Drawing" state paint before the work blocks the thread.
       await new Promise(r => setTimeout(r, 30))
       const seeds = walkableSeeds(zone.id)
-      let map = drawZoneMap(col, { style: st, seeds })
-      // Line the grid up with the game's own map (its first page), when it has
-      // one and the shapes fit (lib/mapAlign); else the page keeps its own grid.
+      const all = load.status === 'ready' ? load.pages : []
+      // The draw the fit is found from counts deep water as ground (the
+      // game's plates paint rivers and harbours as land; mapMaker deepWater);
+      // the page shown is drawn again without it.
+      let map = drawZoneMap(col, { style: st, seeds, deepWater: all.length > 0 })
+      // Line the grid up with the game's own map when the shapes fit
+      // (lib/mapAlign); else the page keeps its own grid. The page being
+      // viewed is tried first; if it doesn't fit, the zone's other pages, one
+      // at a time with the window kept responsive (the map sweep, 2026-12-02:
+      // 17 dungeons fit a later floor's page but not the first).
       let align: Alignment | null = null, alignNote = 'own grid (no game map to match)'
-      const game = load.status === 'ready' ? load.pages.find(p => p.pageNo === 0) ?? load.pages[0] : null
-      if (game) {
-        align = alignToGameMap(map, game)
-        if (CENSUS) Object.assign(window, { __mapAlignRaw: align })
-        if (align && align.ok) {
-          map = drawZoneMap(col, { style: st, seeds, frame: align.frame })
-          alignNote = `grid matches the game's map (${align.method === 'land' ? 'land' : 'outlines'}, ${Math.round(align.fit * 100)}% fit)`
-        } else {
-          alignNote = `own grid (the game's map didn't fit: ${align ? Math.round(align.fit * 100) : 0}%)`
-          align = null
+      const viewed = Math.min(page, Math.max(0, all.length - 1))
+      const order = all.length ? [viewed, ...all.map((_, i) => i).filter(i => i !== viewed)] : []
+      let game: MapPage | null = null, gameIndex = -1, bestFit = 0
+      for (const i of order) {
+        if (i !== viewed) {
+          setDrawn({ status: 'drawing', note: `Page ${pageLabel(all[viewed], viewed)} didn't fit; trying the others (${order.indexOf(i)} of ${order.length - 1})…` })
+          await new Promise(r => setTimeout(r, 30))
+          if (token !== drawToken.current) return
         }
+        const a = alignToGameMap(map, all[i])
+        if (a) bestFit = Math.max(bestFit, a.fit)
+        if (a && a.ok && (!align || a.fit > align.fit)) { align = a; game = all[i]; gameIndex = i }
+        // The viewed page fitting is enough: it's the one asked for.
+        if (i === viewed && align) break
       }
+      if (CENSUS) Object.assign(window, { __mapAlignRaw: align })
+      if (align && game) {
+        map = drawZoneMap(col, { style: st, seeds, frame: align.frame })
+        const which = all.length > 1 ? ` page ${pageLabel(game, gameIndex)}` : ''
+        alignNote = `grid matches the game's map${which} (${align.method === 'land' ? 'land' : 'outlines'}, ${Math.round(align.fit * 100)}% fit)`
+        if (gameIndex !== viewed) setPage(gameIndex)
+      } else if (all.length) {
+        map = drawZoneMap(col, { style: st, seeds })
+        alignNote = `own grid (the game's map didn't fit${all.length > 1 ? ` any of its ${all.length} pages` : ''}: ${Math.round(bestFit * 100)}% at best)`
+      }
+      if (token !== drawToken.current) return
       if (CENSUS) Object.assign(window, { __mapAlign: { align, map, game, land: game ? gameLandMask(game) : null, col, seeds } })
       setDrawn({ status: 'ready', map, style: st, align, alignNote })
     } catch (err) {
@@ -441,7 +466,7 @@ export default function MapViewer({
   }
 
   if (showDrawn && drawn.status === 'drawing') {
-    return <div className="placeholder"><div className="spinner" /><p>Drawing {zone.name} from its collision data…</p></div>
+    return <div className="placeholder"><div className="spinner" /><p>Drawing {zone.name} from its collision data…</p>{drawn.note && <p>{drawn.note}</p>}</div>
   }
 
   if (showDrawn && drawn.status === 'error') {
