@@ -3801,7 +3801,7 @@ rather than solved.
         (14 and 12 of 15 NPCs) and still score under the bar, and Mhaura
         is wrong (2 of 15) at a similar score, so the score alone can't
         tell them apart. Placeholder plates should say "no game map".
-    - **Towns, 2026-12-03 (uncommitted).** 138 zones fit (120 before, none
+    - **Towns, 2026-12-03 (98c9041).** 138 zones fit (120 before, none
       lost); NPC check 192 of 249 in the wiki's square, 29 one off.
       - The game draws nearly every map at 0.2 (fields), 0.4 (dungeons) or
         0.8 (towns): 108 of the 120 passing fits. When no round scale
@@ -3830,6 +3830,26 @@ rather than solved.
         (0/12 at 0.3, drawn bigger than the page) and Yhoator Jungle
         (1/4). Wiki NPC squares for 22 zones: scratchpad
         sweep/wiki-npcs.txt (not in the repo).
+    - **Zones with no game map, 2026-12-03 (uncommitted).**
+      - The placeholder plates were never shown: no zone lists one (they
+        were kept out of EXTRA_MAP_PATHS). What was wrong instead: Maps
+        listed only zones with pages, so 89 zones couldn't be drawn at all
+        (arenas, Cloisters, Abyssea, Dynamis, most of Adoulin and the
+        Rhapsodies areas). Maps now lists all 285; those say "no game map"
+        and open on "Draw one from the zone".
+      - Boats and airships (MapViewer `ROUTE_MAP_ZONES`: 1, 3, 46, 47,
+        58, 59, 220-228): the page is the route, not the deck, so no fit
+        is tried; the note says so.
+      - Deep water counts as ground when it's the floor: if leaving it out
+        reaches under 1% of the coarse trace and counting it reaches 10x
+        more (`drawZoneMap`, `ZoneMap.deepWater`). Only the Cloister of
+        Tides (0% before, 85% now) on a sweep of all 285
+        (census `__mapReach`).
+      - Open: many of the 89 may have game maps the zone table doesn't
+        list (Adoulin, Rhapsodies, Abyssea fields); the folder scan only
+        read the eight ROM folders the table uses. 56 zones reach nothing
+        from their NPC and monster spots (arenas, Ceizak, Ruhotz, Mount
+        Kamihr...), so the page shows every floor.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

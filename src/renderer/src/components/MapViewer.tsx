@@ -81,6 +81,14 @@ type LoadState =
   | { status: 'loading' }
   | { status: 'ready'; pages: MapPage[] }
   | { status: 'error'; message: string }
+  | { status: 'nomap' }
+
+/**
+ * Boats, barges and airships: the zone is the deck, and the game's page is
+ * the route it sails (a sea chart or the airship's line across the map), so
+ * there's no plan to line up with (the map sweep, 2026-12-03: these never fit).
+ */
+const ROUTE_MAP_ZONES = new Set([1, 3, 46, 47, 58, 59, 220, 221, 223, 224, 225, 226, 227, 228])
 
 const CENSUS = new URLSearchParams(window.location.search).has('census')
 
@@ -189,14 +197,23 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
     id: zone.id, name: zone.name, status: 'ok', ms: Math.round(performance.now() - t0), drawMs: Math.round(tDraw),
     triangles: map.triangles, floors: map.floors, plants: map.plants, size: [map.width, map.height], scale: +map.scale.toFixed(3),
     reachable: +map.reachable.toFixed(3), reachPx, seeds: seeds.length, seedsIn, seedsOn,
-    pageCount: pages.length, mapPaths: zone.mapPaths.length, pageErrors, otherPages,
+    pageCount: pages.length, mapPaths: zone.mapPaths.length, pageErrors, otherPages, routeMap: ROUTE_MAP_ZONES.has(zone.id),
     used: usedFit ? { ...usedFit, a: undefined, foot: undefined } : null,
     best: fits.length ? (({ a: _a, foot: _f, ...f }) => f)(fits.reduce((p, q) => (q.fit > p.fit ? q : p))) : null,
     fits: fits.map(({ a: _a, foot: _f, ...f }) => f),
     image, npcCheck,
   }
 }
-if (CENSUS) Object.assign(window, { __mapSweep: mapSweep, __mapZones: () => ZONES.map(z => [z.id, z.name, z.mapPaths.length]) })
+/** Census: a zone drawn as the page is (deep water left out unless it's the floor). */
+async function mapReach(ffxiPath: string, zoneId: number) {
+  const zone = ZONES.find(z => z.id === zoneId)
+  if (!zone) return null
+  const col = parseZoneCollision(await window.ffxi.readDat(ffxiPath, zone.modelPath))
+  if (!col) return { id: zoneId, name: zone.name, nocol: true }
+  const m = drawZoneMap(col, { style: 'clean', seeds: walkableSeeds(zone.id), maxSize: 768 })
+  return { id: zoneId, name: zone.name, reachable: +m.reachable.toFixed(3), deepWater: m.deepWater }
+}
+if (CENSUS) Object.assign(window, { __mapReach: mapReach, __mapSweep: mapSweep, __mapZones: () => ZONES.map(z => [z.id, z.name, z.mapPaths.length, z.mapPaths]) })
 
 /** Fit scales to the viewport; the fixed steps are for reading fine labels. */
 type Zoom = 'fit' | 1 | 2
@@ -257,7 +274,8 @@ export default function MapViewer({
       // Let the "Drawing" state paint before the work blocks the thread.
       await new Promise(r => setTimeout(r, 30))
       const seeds = walkableSeeds(zone.id)
-      const all = load.status === 'ready' ? load.pages : []
+      const route = ROUTE_MAP_ZONES.has(zone.id)
+      const all = load.status === 'ready' && !route ? load.pages : []
       // The draw the fit is found from counts deep water as ground (the
       // game's plates paint rivers and harbours as land; mapMaker deepWater);
       // the page shown is drawn again without it.
@@ -267,7 +285,8 @@ export default function MapViewer({
       // viewed is tried first; if it doesn't fit, the zone's other pages, one
       // at a time with the window kept responsive (the map sweep, 2026-12-02:
       // 17 dungeons fit a later floor's page but not the first).
-      let align: Alignment | null = null, alignNote = 'own grid (no game map to match)'
+      let align: Alignment | null = null
+      let alignNote = route ? "own grid (the game's map here is the route, not the deck)" : 'own grid (the game has no map for this zone)'
       const viewed = Math.min(page, Math.max(0, all.length - 1))
       const order = all.length ? [viewed, ...all.map((_, i) => i).filter(i => i !== viewed)] : []
       let game: MapPage | null = null, gameIndex = -1, bestFit = 0
@@ -304,8 +323,11 @@ export default function MapViewer({
   useEffect(() => {
     if (!zone) { setLoad({ status: 'idle' }); return }
     let cancelled = false
-    setLoad({ status: 'loading' })
     setPage(0)
+    // Arenas, Cloisters, Abyssea, Dynamis, most of Adoulin: no page listed
+    // (the few the game has are "Dummy Map" / "NO MAP" plates, left out).
+    if (zone.mapPaths.length === 0) { setLoad({ status: 'nomap' }); return }
+    setLoad({ status: 'loading' })
 
     ;(async () => {
       const pages: MapPage[] = []
@@ -459,6 +481,16 @@ export default function MapViewer({
 
   if (load.status === 'loading') {
     return <div className="placeholder"><div className="spinner" /><p>Reading {zone.name}…</p></div>
+  }
+
+  if (load.status === 'nomap' && !showDrawn) {
+    return (
+      <div className="placeholder">
+        <h2>{zone.name} has no game map</h2>
+        <p>The game doesn't ship a map page for this zone. The map maker can draw one from its walkable ground.</p>
+        <button onClick={() => draw(style)}>Draw one from the zone</button>
+      </div>
+    )
   }
 
   if (load.status === 'error' && !showDrawn) {

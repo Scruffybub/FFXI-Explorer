@@ -57,6 +57,8 @@ export interface ZoneMap {
   pad: number
   /** Share of the drawn ground that is reachable (0 when no seeds landed). */
   reachable: number
+  /** Deep water counted as ground: asked for, or the zone stands on it. */
+  deepWater: boolean
   /** 1 where ink was drawn: the page step (mapPage) thickens and colours it. */
   ink: Uint8Array
 }
@@ -192,16 +194,29 @@ export function drawZoneMap(col: ParsedCollision, opts: {
   }
   if (!floors) throw new Error('This zone has no walkable ground in its collision data.')
   const plants = leaveOutPlants(col, kind)
-  const meshReached = meshReach(col, kind, seeds, !!opts.deepWater)
+  let deepWater = !!opts.deepWater
+  let meshReached = meshReach(col, kind, seeds, deepWater)
 
   // A coarse first trace finds the reachable ground; the page frames it.
+  let coarse: Trace | null = seeds.length ? trace(col, kind, all, 768, seeds, PAD, meshReached, deepWater) : null
+  // Deep water is the floor itself in a few places (the Cloister of Tides
+  // stands on it, 2026-12-03): when leaving it out reaches almost nothing and
+  // counting it reaches far more, it counts.
+  if (coarse && !deepWater) {
+    const got = countSet(coarse.reach)
+    if (got < coarse.reach.length * 0.01) {
+      const mesh2 = meshReach(col, kind, seeds, true)
+      const wet = trace(col, kind, all, 768, seeds, PAD, mesh2, true)
+      if (countSet(wet.reach) > Math.max(50, got * 10)) { deepWater = true; meshReached = mesh2; coarse = wet }
+    }
+  }
+
   // Or a given world rectangle, edge to edge with no padding (mapAlign: the
   // game's own grid, so the page's 15 x 15 grid falls where the game's does).
   let area = all
   const pad = opts.frame ? 0 : PAD
   if (opts.frame) area = opts.frame
-  else if (seeds.length) {
-    const coarse = trace(col, kind, all, 768, seeds, PAD, meshReached, !!opts.deepWater)
+  else if (coarse) {
     const r: Bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
     for (let i = 0; i < coarse.reach.length; i++) {
       if (!coarse.reach[i]) continue
@@ -215,7 +230,7 @@ export function drawZoneMap(col: ParsedCollision, opts: {
       }
     }
   }
-  const tr = trace(col, kind, area, maxSize, seeds, pad, meshReached, !!opts.deepWater)
+  const tr = trace(col, kind, area, maxSize, seeds, pad, meshReached, deepWater)
   const { width, height, top, ground, reach, walled, cliff, steep } = tr
   const unitsPerPx = 1 / tr.scale
 
@@ -337,7 +352,7 @@ export function drawZoneMap(col: ParsedCollision, opts: {
   }
   return {
     width, height, rgba, bounds: tr.bounds, scale: tr.scale, floors, triangles, pad, plants, heights: top, steep: tr.steep,
-    reachable: anyReach && drawnGround ? reachedGround / drawnGround : 0,
+    reachable: anyReach && drawnGround ? reachedGround / drawnGround : 0, deepWater,
     ink, contour,
     reach: anyReach ? reach : Uint8Array.from(top, h => (h === Infinity ? 0 : 1)),
   }
@@ -346,6 +361,12 @@ export function drawZoneMap(col: ParsedCollision, opts: {
 const PAD = 8
 
 /** Rasterises the floors and walls over `b` at up to `maxSize` pixels, and grows the reachable ground from `seeds`. */
+function countSet(a: Uint8Array): number {
+  let n = 0
+  for (let i = 0; i < a.length; i++) if (a[i]) n++
+  return n
+}
+
 function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: number, seeds: Seed[], PAD = 8, meshReached?: Uint8Array, deepWater = false): Trace {
   // The ground code the walk won't step on (none when deep water counts).
   const deep = deepWater ? -1 : DEEP_WATER

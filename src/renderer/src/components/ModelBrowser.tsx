@@ -162,11 +162,11 @@ export default function ModelBrowser({
     }
   }, [mode, character, load])
 
-  // Only zones the table actually lists map pages for; 'unknown' rows and a
-  // handful of instanced areas carry none.
+  // Every zone: the map maker draws the ones with no game page too (arenas,
+  // Cloisters, Abyssea, Dynamis, most of Adoulin).
   const [mapZone, setMapZone] = useState<ZoneEntry | null>(null)
   const [mapSearch, setMapSearch] = useState('')
-  const mapZones = useMemo(() => ZONES.filter(z => z.mapPaths.length > 0), [])
+  const mapZones = ZONES
   const mapZonesFiltered = useMemo(() => {
     const q = mapSearch.trim().toLowerCase()
     return q ? mapZones.filter(z => z.name.toLowerCase().includes(q)) : mapZones
@@ -360,7 +360,7 @@ export default function ModelBrowser({
                   <span className="zone-name">{z.name}</span>
                   <span className="zone-meta">
                     <span className="zone-path">
-                      {z.mapPaths.length} page{z.mapPaths.length === 1 ? '' : 's'}
+                      {z.mapPaths.length ? `${z.mapPaths.length} page${z.mapPaths.length === 1 ? '' : 's'}` : 'no game map'}
                     </span>
                     <span className="zone-expansion">{z.id}</span>
                   </span>
