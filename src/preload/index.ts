@@ -53,6 +53,15 @@ const api = {
   /** Opens a file dialog for an exported edits file; its text, or null if cancelled. */
   importMapEdits: (): Promise<string | null> => ipcRenderer.invoke('mapEdits:import'),
 
+  /**
+   * The player's own parchment image for the map maker: pick one (a file
+   * dialog; remembered in the settings), the remembered one, or forget it.
+   * bytes is null when the file can't be read (moved, deleted, too big).
+   */
+  pickParchment: (): Promise<{ name: string; bytes: Uint8Array | null } | null> => ipcRenderer.invoke('parchment:pick'),
+  getParchment: (): Promise<{ name: string; bytes: Uint8Array | null } | null> => ipcRenderer.invoke('parchment:get'),
+  clearParchment: (): Promise<void> => ipcRenderer.invoke('parchment:clear'),
+
   version: (): Promise<string> => ipcRenderer.invoke('app:version'),
 
   /** Graphics card preference: the one this launch uses, and the saved one. */

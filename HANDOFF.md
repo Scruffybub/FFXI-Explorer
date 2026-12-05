@@ -4000,7 +4000,7 @@ rather than solved.
         wrong one).
       - Draw is slower where nothing fits: Den of Rancor 195 s (8 parts x 9
         pages after the ~70 s whole-zone try). Castle Zvahl Keep [S] 78 s.
-    - **The game's parchment, 2026-12-05 (uncommitted).** Ryan sent a blank
+    - **The game's parchment, 2026-12-05 (eb568aa).** Ryan sent a blank
       copy of the game's map sheet (2000 px) for "Draw: parchment". It is
       the game's art and the repo is public, so it isn't shipped; instead
       `lib/mapParchment` rebuilds the same sheet from the player's own
@@ -4018,9 +4018,26 @@ rather than solved.
         on its own grid is redrawn square for parchment, round its middle,
         so the sheet isn't stretched (Cloister of Flames was 1422 x 2294).
       - The sheet is 512 px, so it is soft at 2200 px. Ryan's 2000 px copy is
-        sharper; letting a player pick such a file of their own (not
-        shipped) is the obvious next step if he wants it.
+        sharper: see the next entry.
       - `pageGrid` (mapAlign) is the grid finder, exported.
+    - **A parchment picture of the player's own, 2026-12-05 (uncommitted).**
+      "Parchment image…" beside "Draw: parchment" picks a picture (main
+      `parchment:pick`, a file dialog); only its path is kept, as
+      `parchmentImage` in settings.json, and only the main process reads it
+      (`parchment:get`), so the renderer never names a file. The chip
+      "Parchment: name ✕" forgets it (`parchment:clear`, deletes the key) and
+      shows the game's sheet again; "(can't read)" when the file has moved.
+      - `parchmentFromImage` (mapParchment) finds the picture's grid on a
+        512 x 512 copy, so a copy of the game's sheet at any size lines up
+        (Ryan's 2000 px one: crisp letters and torn edge). A picture with no
+        grid, or not square, is plain paper under the page's own frame and
+        letters (`Parchment.grid` null).
+      - On a sheet our faint grid is drawn only over the map's ground (masked
+        by it): the picture's grid, found at 512 and scaled up, sits a pixel
+        or two off, and the two read double on bare paper.
+      - Tested through the remembered path (the file dialog can't be driven
+        from the harness): Ryan's picture, a gridless gradient, a path that
+        doesn't exist, and the ✕ (settings.json back to its two keys).
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

@@ -34,7 +34,9 @@ const CELLS = 15
 
 export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: string; sheet?: Parchment | null }): MapPage {
   const parch = opts.style === 'parchment'
-  const sheet = parch ? opts.sheet ?? null : null
+  const picture = parch ? opts.sheet ?? null : null
+  // A sheet with a grid frames the map itself; a picture without one is paper.
+  const sheet = picture?.grid ? (picture as Parchment & { grid: NonNullable<Parchment['grid']> }) : null
   // Black lines on white to colour in: no grid across the map (it would cut
   // every shape into squares), only its frame and labels.
   const outline = opts.style === 'outline'
@@ -75,6 +77,16 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
     }
   }
   ctx.putImageData(paper, 0, 0)
+  if (picture && !sheet) {
+    const pc = document.createElement('canvas')
+    pc.width = picture.width
+    pc.height = picture.height
+    const pd = pc.getContext('2d')!.createImageData(picture.width, picture.height)
+    pd.data.set(picture.rgba)
+    pc.getContext('2d')!.putImageData(pd, 0, 0)
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(pc, 0, 0, W, H)
+  }
   if (sheet) {
     const sc = document.createElement('canvas')
     sc.width = sheet.width
@@ -116,11 +128,20 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
 
   // ── Grid: 15 x 15 over the map, letters across, numbers down ──
   const cw = map.width / CELLS, ch = map.height / CELLS
-  ctx.strokeStyle = parch ? 'rgba(86,56,30,0.22)' : 'rgba(60,60,70,0.12)'
-  ctx.lineWidth = Math.max(1, s / 1600)
+  // On a sheet, its own grid shows on the paper: ours only over the map's
+  // ground, which hides it (a pixel or two apart, they'd read double).
+  const gc = sheet ? document.createElement('canvas') : null
+  const g = gc ? (gc.width = W, gc.height = H, gc.getContext('2d')!) : ctx
+  g.strokeStyle = parch ? 'rgba(86,56,30,0.22)' : 'rgba(60,60,70,0.12)'
+  g.lineWidth = Math.max(1, s / 1600)
   for (let k = 0; k <= CELLS && !outline; k++) {
-    ctx.beginPath(); ctx.moveTo(margin + k * cw, margin); ctx.lineTo(margin + k * cw, margin + map.height); ctx.stroke()
-    ctx.beginPath(); ctx.moveTo(margin, margin + k * ch); ctx.lineTo(margin + map.width, margin + k * ch); ctx.stroke()
+    g.beginPath(); g.moveTo(margin + k * cw, margin); g.lineTo(margin + k * cw, margin + map.height); g.stroke()
+    g.beginPath(); g.moveTo(margin, margin + k * ch); g.lineTo(margin + map.width, margin + k * ch); g.stroke()
+  }
+  if (gc) {
+    g.globalCompositeOperation = 'destination-in'
+    g.drawImage(tmp, margin, margin)
+    ctx.drawImage(gc, 0, 0)
   }
   // The sheet has its own frame, letters and numbers.
   if (!sheet) {

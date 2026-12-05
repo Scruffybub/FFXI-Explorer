@@ -11,7 +11,8 @@ export interface Parchment {
   width: number
   height: number
   rgba: Uint8ClampedArray
-  grid: GameGrid
+  /** Its 15 x 15 grid in its own pixels; null for a picture with none (plain paper). */
+  grid: GameGrid | null
 }
 
 /** The usual sheet's grid (found on 115 of 196 first pages, 2026-12-05; most of the rest draw over too much of it to find). */
@@ -56,7 +57,7 @@ export function blankParchment(pages: Page[]): Parchment | null {
     rgba[o] = c[o]; rgba[o + 1] = c[o + 1]; rgba[o + 2] = c[o + 2]; rgba[o + 3] = c[o + 3]
   }
   const grid = pageGrid({ width: W, height: H, rgba })
-  return { width: W, height: H, rgba, grid: grid.found ? grid : { ...SHEET, found: false } }
+  return { width: W, height: H, rgba, grid: grid.found ? grid : { ...SHEET, found: true } }
 }
 
 /** Grows a mask by r pixels (square). */
@@ -70,4 +71,32 @@ function grow(mask: Uint8Array, w: number, h: number, r: number): Uint8Array {
     }
   }
   return out
+}
+
+/**
+ * The player's own parchment picture (2026-12-05, Ryan: a sharper copy of
+ * the game's sheet). Its grid is looked for at the game page's size, so a
+ * copy of the game's sheet at any size lines up the same; a picture without
+ * one is plain paper, with the page's own frame and letters.
+ */
+export async function parchmentFromImage(bytes: Uint8Array): Promise<Parchment> {
+  const bmp = await createImageBitmap(new Blob([new Uint8Array(bytes)]))
+  const W = bmp.width, H = bmp.height
+  const full = document.createElement('canvas')
+  full.width = W
+  full.height = H
+  const fc = full.getContext('2d')!
+  fc.drawImage(bmp, 0, 0)
+  const rgba = fc.getImageData(0, 0, W, H).data
+  // The grid, found on a 512 x 512 copy (the game page's size).
+  const small = document.createElement('canvas')
+  small.width = 512
+  small.height = 512
+  const sc = small.getContext('2d')!
+  sc.imageSmoothingQuality = 'high'
+  sc.drawImage(bmp, 0, 0, 512, 512)
+  bmp.close()
+  const g = Math.abs(W / H - 1) < 0.02 ? pageGrid({ width: 512, height: 512, rgba: sc.getImageData(0, 0, 512, 512).data }) : null
+  const k = W / 512
+  return { width: W, height: H, rgba, grid: g && g.found ? { x0: g.x0 * k, y0: g.y0 * (H / 512), cell: g.cell * k, found: true } : null }
 }

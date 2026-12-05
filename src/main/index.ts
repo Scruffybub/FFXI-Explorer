@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { promises as fs, readFileSync } from 'fs'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
@@ -20,7 +20,7 @@ function settingsPath(): string {
 /** Which graphics card Chromium renders on; see applyGpuPreference. */
 type GpuPreference = 'high-performance' | 'low-power'
 
-interface Settings { ffxiPath?: string; gpuPreference?: GpuPreference }
+interface Settings { ffxiPath?: string; gpuPreference?: GpuPreference; parchmentImage?: string }
 
 async function readSettings(): Promise<Settings> {
   try {
@@ -294,6 +294,44 @@ app.whenReady().then(() => {
     const stat = await fs.stat(result.filePaths[0])
     if (stat.size > 5_000_000) return null
     return fs.readFile(result.filePaths[0], 'utf-8')
+  })
+
+  // ── The map maker's parchment image ───────────────────────────────────
+  // A picture of the player's own for "Draw: parchment" (2026-12-05, Ryan):
+  // only its path is kept, in the settings, and only the main process reads
+  // it, so the renderer never names a file.
+  const readParchment = async (path: string): Promise<{ name: string; bytes: Uint8Array | null }> => {
+    try {
+      const stat = await fs.stat(path)
+      if (stat.size > 60_000_000) return { name: basename(path), bytes: null }
+      return { name: basename(path), bytes: new Uint8Array(await fs.readFile(path)) }
+    } catch {
+      return { name: basename(path), bytes: null }
+    }
+  }
+  ipcMain.handle('parchment:pick', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose a parchment image',
+      defaultPath: app.getPath('pictures'),
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+      properties: ['openFile'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    const got = await readParchment(result.filePaths[0])
+    if (got.bytes) await writeSettings({ parchmentImage: result.filePaths[0] })
+    return got
+  })
+  ipcMain.handle('parchment:get', async () => {
+    const path = (await readSettings()).parchmentImage
+    return path ? readParchment(path) : null
+  })
+  ipcMain.handle('parchment:clear', async () => {
+    try {
+      const saved = await readSettings()
+      delete saved.parchmentImage
+      await fs.writeFile(settingsPath(), JSON.stringify(saved, null, 2), 'utf-8')
+    } catch { /* non-fatal */ }
   })
 
   // ── Updates ────────────────────────────────────────────────────────────

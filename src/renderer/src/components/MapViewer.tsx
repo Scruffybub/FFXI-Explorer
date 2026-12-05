@@ -5,7 +5,7 @@ import { mergeRooms, roomFileIds } from '../lib/zoneRooms'
 import { fileIdPath } from '../lib/fileTable'
 import { drawZoneMap, seedIslands, seedLevels, type MapStyle, type Seed, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
-import { blankParchment, type Parchment } from '../lib/mapParchment'
+import { blankParchment, parchmentFromImage, type Parchment } from '../lib/mapParchment'
 import { alignToGameMap, gameFootprint, gameLandMask, toGamePage, type Alignment } from '../lib/mapAlign'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
@@ -291,6 +291,21 @@ async function gameSheet(ffxiPath: string): Promise<Parchment | null> {
   return sheet
 }
 
+/**
+ * The player's own parchment picture, if they chose one (main process
+ * parchment:*; 2026-12-05, Ryan): read once a session. sheet is null when
+ * the remembered file can't be read; undefined until asked.
+ */
+let ownSheetCache: { name: string; sheet: Parchment | null } | null | undefined
+async function ownSheet(): Promise<{ name: string; sheet: Parchment | null } | null> {
+  if (ownSheetCache !== undefined) return ownSheetCache
+  const got = await window.ffxi.getParchment()
+  let sheet: Parchment | null = null
+  if (got?.bytes) { try { sheet = await parchmentFromImage(got.bytes) } catch { /* not a picture */ } }
+  ownSheetCache = got ? { name: got.name, sheet } : null
+  return ownSheetCache
+}
+
 /** Fit scales to the viewport; the fixed steps are for reading fine labels. */
 type Zoom = 'fit' | 1 | 2
 
@@ -328,6 +343,33 @@ export default function MapViewer({
   const model = useRef<{ zoneId: number; zone: ParsedZone } | null>(null)
   // Bumped by each draw and zone change: a draw still trying pages stops when it's stale.
   const drawToken = useRef(0)
+  // The player's own parchment picture: its file name, and whether it reads.
+  const [own, setOwn] = useState<{ name: string; ok: boolean } | null>(null)
+  // Set while the game's sheet is rebuilt for a page on show (it takes a while once a session).
+  const [sheetBusy, setSheetBusy] = useState(false)
+  useEffect(() => { ownSheet().then(o => setOwn(o ? { name: o.name, ok: !!o.sheet } : null)) }, [])
+  /** A parchment page on show takes the new sheet without drawing again. */
+  const resheet = (sheet: Parchment | null) =>
+    setDrawn(d => (d.status === 'ready' && d.style === 'parchment' ? { ...d, sheet } : d))
+  const pickOwnSheet = async () => {
+    const got = await window.ffxi.pickParchment()
+    if (!got) return
+    let sheet: Parchment | null = null
+    if (got.bytes) { try { sheet = await parchmentFromImage(got.bytes) } catch { /* not a picture */ } }
+    if (!sheet) { setOwn({ name: got.name, ok: false }); return }
+    ownSheetCache = { name: got.name, sheet }
+    setOwn({ name: got.name, ok: true })
+    resheet(sheet)
+  }
+  const clearOwnSheet = async () => {
+    await window.ffxi.clearParchment()
+    ownSheetCache = null
+    setOwn(null)
+    if (drawn.status === 'ready' && drawn.style === 'parchment') {
+      setSheetBusy(true)
+      try { resheet(await gameSheet(ffxiPath)) } finally { setSheetBusy(false) }
+    }
+  }
 
   useEffect(() => {
     drawToken.current++
@@ -420,12 +462,13 @@ export default function MapViewer({
           const half = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + pad
           map = drawZoneMap(col, { style: st, seeds, frame: { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half } })
         }
-        if (sheetCache?.ffxiPath !== ffxiPath) {
+        sheet = (await ownSheet())?.sheet ?? null
+        if (!sheet && sheetCache?.ffxiPath !== ffxiPath) {
           setDrawn({ status: 'drawing', note: "Rebuilding the game's blank parchment from your map pages (once a session)…" })
           await new Promise(r => setTimeout(r, 30))
           if (token !== drawToken.current) return
         }
-        sheet = await gameSheet(ffxiPath)
+        sheet ??= await gameSheet(ffxiPath)
       }
       if (st === 'textured') {
         // The zone's own ground art from above (lib/mapTexture). Its model is
@@ -696,6 +739,11 @@ export default function MapViewer({
           <span className="map-pages" title="Draw a plan of the zone from its collision data: the ground you can walk on, coloured by ground type, with walls, cliffs and ledges inked.">
             <button className={showDrawn && style === 'clean' ? 'active' : ''} onClick={() => draw('clean')}>Draw: clean</button>
             <button className={showDrawn && style === 'parchment' ? 'active' : ''} onClick={() => draw('parchment')}>Draw: parchment</button>
+            {sheetBusy
+              ? <button disabled>Rebuilding the game's parchment…</button>
+              : own
+              ? <button onClick={clearOwnSheet} title={own.ok ? "Parchment pages use this picture of yours. Click to go back to the game's own sheet." : "This picture couldn't be read (moved, deleted, or not an image), so the game's own sheet is used. Click to forget it."}>Parchment: {own.name}{own.ok ? "" : " (can't read)"} ✕</button>
+              : <button onClick={pickOwnSheet} title="Use a picture of your own as the parchment: a blank copy of the game's map sheet lines up with its grid, any other picture is used as plain paper. Only its location is remembered.">Parchment image…</button>}
             <button className={showDrawn && style === 'textured' ? 'active' : ''} onClick={() => draw('textured')}>Draw: textured</button>
             <button className={showDrawn && style === 'outline' ? 'active' : ''} onClick={() => draw('outline')}>Draw: outline</button>
           </span>
