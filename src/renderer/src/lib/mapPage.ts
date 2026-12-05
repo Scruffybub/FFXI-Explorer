@@ -30,6 +30,9 @@ const CELLS = 15
 
 export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: string }): MapPage {
   const parch = opts.style === 'parchment'
+  // Black lines on white to colour in: no grid across the map (it would cut
+  // every shape into squares), only its frame and labels.
+  const outline = opts.style === 'outline'
   const s = Math.max(map.width, map.height)
   // Margin for the grid labels and the paper's edge; ink lines a pixel per ~900.
   const margin = Math.round(s * 0.06)
@@ -47,7 +50,8 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
     for (let x = 0; x < W; x++) {
       const o = (y * W + x) * 4
       if (!parch) {
-        paper.data[o] = 252; paper.data[o + 1] = 251; paper.data[o + 2] = 248; paper.data[o + 3] = 255
+        const p = outline ? 255 : null
+        paper.data[o] = p ?? 252; paper.data[o + 1] = p ?? 251; paper.data[o + 2] = p ?? 248; paper.data[o + 3] = 255
         continue
       }
       // Darker toward the edge, mottled by the noise; the edge itself ragged.
@@ -64,9 +68,9 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
 
   // ── The map: its ground, then its ink thickened, mottled like the paper ──
   const body = ctx.createImageData(map.width, map.height)
-  const inkCol = parch ? [86, 56, 30] : [44, 44, 50]
+  const inkCol = parch ? [86, 56, 30] : outline ? [0, 0, 0] : [44, 44, 50]
   const grown = dilate(map.ink, map.width, map.height, inkR - 1)
-  const paperRGB = parch ? [214, 202, 158] : [246, 244, 239]
+  const paperRGB = parch ? [214, 202, 158] : outline ? [255, 255, 255] : [246, 244, 239]
   for (let i = 0; i < map.width * map.height; i++) {
     const o = i * 4
     let r = map.rgba[o], g = map.rgba[o + 1], b = map.rgba[o + 2], a = 255
@@ -91,7 +95,7 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
   const cw = map.width / CELLS, ch = map.height / CELLS
   ctx.strokeStyle = parch ? 'rgba(86,56,30,0.22)' : 'rgba(60,60,70,0.12)'
   ctx.lineWidth = Math.max(1, s / 1600)
-  for (let k = 0; k <= CELLS; k++) {
+  for (let k = 0; k <= CELLS && !outline; k++) {
     ctx.beginPath(); ctx.moveTo(margin + k * cw, margin); ctx.lineTo(margin + k * cw, margin + map.height); ctx.stroke()
     ctx.beginPath(); ctx.moveTo(margin, margin + k * ch); ctx.lineTo(margin + map.width, margin + k * ch); ctx.stroke()
   }
@@ -119,7 +123,7 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
   const by = margin + (titleCorner[1] ? map.height - bh - s * 0.02 : s * 0.02)
   if (parch) ribbon(ctx, bx, by, bw, bh, opts.title)
   else {
-    ctx.fillStyle = 'rgba(252,251,248,0.92)'
+    ctx.fillStyle = outline ? 'rgb(255,255,255)' : 'rgba(252,251,248,0.92)'
     ctx.fillRect(bx, by, bw, bh)
     ctx.fillStyle = 'rgb(40,40,48)'
     ctx.textAlign = 'left'

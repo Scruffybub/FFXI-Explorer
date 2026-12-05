@@ -30,8 +30,12 @@ import type { ParsedCollision } from './ffxi-dat'
  * to Bastok Mines all fall where the game draws them).
  */
 
-/** textured: the clean page with the zone's own ground art (lib/mapTexture). */
-export type MapStyle = 'clean' | 'parchment' | 'textured'
+/**
+ * textured: the clean page with the zone's own ground art (lib/mapTexture).
+ * outline: black lines on white to colour in (Ryan, 2026-12-04): the
+ * walkable ground's edge, walls and ledges, and borders between ground types.
+ */
+export type MapStyle = 'clean' | 'parchment' | 'textured' | 'outline'
 
 export interface ZoneMap {
   width: number
@@ -351,6 +355,7 @@ export function drawZoneMap(col: ParsedCollision, opts: {
       rgba[o] = c[0]; rgba[o + 1] = c[1]; rgba[o + 2] = c[2]; rgba[o + 3] = 255
     }
   }
+  if (style === 'outline') outlineOnly(rgba, ink, width, height, top, ground, isReached)
   return {
     width, height, rgba, bounds: tr.bounds, scale: tr.scale, floors, triangles, pad, plants, heights: top, steep: tr.steep,
     reachable: anyReach && drawnGround ? reachedGround / drawnGround : 0, deepWater,
@@ -360,6 +365,30 @@ export function drawZoneMap(col: ParsedCollision, opts: {
 }
 
 const PAD = 8
+
+/**
+ * The outline style: the ink alone, black on white, so every area is a
+ * closed shape a fill can colour. Adds a line where walkable ground changes
+ * type (path to grass, sand to water; deep and shallow water count as one),
+ * on the pixel before the change, so paths and ponds are shapes of their own.
+ */
+function outlineOnly(rgba: Uint8ClampedArray, ink: Uint8Array, width: number, height: number, top: Float32Array, ground: Uint8Array, isReached: (i: number) => boolean) {
+  const kind = (g: number) => (g === 9 ? 8 : g)
+  const walk = (j: number) => top[j] !== Infinity && isReached(j)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x
+      if (ink[i] || !walk(i)) continue
+      const g = kind(ground[i])
+      if ((x + 1 < width && walk(i + 1) && !ink[i + 1] && kind(ground[i + 1]) !== g) ||
+          (y + 1 < height && walk(i + width) && !ink[i + width] && kind(ground[i + width]) !== g)) ink[i] = 1
+    }
+  }
+  for (let i = 0; i < width * height; i++) {
+    const v = ink[i] ? 0 : 255, o = i * 4
+    rgba[o] = v; rgba[o + 1] = v; rgba[o + 2] = v; rgba[o + 3] = 255
+  }
+}
 
 /** Rasterises the floors and walls over `b` at up to `maxSize` pixels, and grows the reachable ground from `seeds`. */
 function countSet(a: Uint8Array): number {

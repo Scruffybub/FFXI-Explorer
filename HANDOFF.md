@@ -3897,7 +3897,7 @@ rather than solved.
       - Not done: no option to brighten dark interiors; town room
         interiors (lib/zoneRooms) aren't merged, so shop floors under a
         roof show the roof faded.
-    - **Textured polish, 2026-12-04 (uncommitted).**
+    - **Textured polish, 2026-12-04 (3aa5c31).**
       - Town interiors merged into the model as the Zones tab does
         (roomFileIds, fileIdPath, mergeRooms; `?norooms=1` leaves them
         out). Bastok Markets' shops show their wooden floors; Port Jeuno's
@@ -3908,6 +3908,19 @@ rather than solved.
       - Out-of-reach art follows the drawn map's own fade into the paper
         (weight 0.45 x distance from the paper colour / 90). It had laid
         flat grey blocks over the sea floor round Bastok Markets.
+    - **Outline style, 2026-12-04 (uncommitted).** Ryan: black and white,
+      "purely a sort of outline of the collision info", so a user can colour
+      it in. "Draw: outline" (MapStyle 'outline').
+      - mapMaker `outlineOnly`, after the normal drawing: the ink mask the
+        other styles use (walkable edge, walls, ledges) plus a line where two
+        reachable ground types meet (grass/road, stone/sand; deep water
+        counts as water). Everything else white. No fill, no shading,
+        no texture.
+      - mapPage: white page, black ink, no grid lines across the map (the
+        frame, letters/numbers, title, north arrow and scale bar stay).
+      - Checked: Bastok Markets (closed wall and building outlines, fountain
+        rings) and East Ronfaure (zone edge, roads as double lines, a few
+        small tick marks where grass patches meet the forest floor).
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

@@ -587,6 +587,7 @@ export default function MapViewer({
             <button className={showDrawn && style === 'clean' ? 'active' : ''} onClick={() => draw('clean')}>Draw: clean</button>
             <button className={showDrawn && style === 'parchment' ? 'active' : ''} onClick={() => draw('parchment')}>Draw: parchment</button>
             <button className={showDrawn && style === 'textured' ? 'active' : ''} onClick={() => draw('textured')}>Draw: textured</button>
+            <button className={showDrawn && style === 'outline' ? 'active' : ''} onClick={() => draw('outline')}>Draw: outline</button>
           </span>
           <button className="map-save" onClick={savePng}>Save PNG</button>
         </div>
