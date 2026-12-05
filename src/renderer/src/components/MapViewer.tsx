@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseMinimapDat, parseTexturesFromDat, parseZoneCollision, parseZoneFile, type ParsedCollision, type ParsedZone } from '../lib/ffxi-dat'
 import { renderZoneTopDown, texturedGround } from '../lib/mapTexture'
+import { mergeRooms, roomFileIds } from '../lib/zoneRooms'
+import { fileIdPath } from '../lib/fileTable'
 import { drawZoneMap, type MapStyle, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { alignToGameMap, gameFootprint, gameLandMask, toGamePage, type Alignment } from '../lib/mapAlign'
@@ -327,7 +329,19 @@ export default function MapViewer({
           if (texPath !== zone.modelPath && await window.ffxi.fileExists(ffxiPath, texPath)) {
             try { extra = parseTexturesFromDat(await window.ffxi.readDat(ffxiPath, texPath)) } catch { /* optional */ }
           }
-          model.current = { zoneId: zone.id, zone: parseZoneFile(await window.ffxi.readDat(ffxiPath, zone.modelPath), undefined, extra) }
+          const parsed = parseZoneFile(await window.ffxi.readDat(ffxiPath, zone.modelPath), undefined, extra)
+          // A town's shop and house interiors are files of their own (lib/zoneRooms),
+          // merged as the Zones tab does; ?norooms=1 leaves them out, to compare.
+          const roomIds = new URLSearchParams(window.location.search).has('norooms') ? [] : roomFileIds(zone.id)
+          const rooms: ParsedZone[] = []
+          for (const id of roomIds) {
+            try {
+              const rel = await fileIdPath(ffxiPath, id)
+              if (rel) rooms.push(parseZoneFile(await window.ffxi.readDat(ffxiPath, rel)))
+            } catch { /* a room that won't read is left out */ }
+          }
+          if (rooms.length) mergeRooms(parsed, rooms)
+          model.current = { zoneId: zone.id, zone: parsed }
         }
         const art = renderZoneTopDown(model.current.zone, map)
         if (CENSUS) Object.assign(window, { __mapArt: art })

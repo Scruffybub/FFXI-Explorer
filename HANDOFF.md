@@ -3870,7 +3870,7 @@ rather than solved.
         Tower (placeholders only), Apollyon, Temenos, the Spires, Mog
         Garden, the Dynamis [D] cities, Mount Kamihr, Reisenjima Henge and
         Sanctorium, other instanced areas.
-    - **Textured style, 2026-12-03 (uncommitted).** Ryan asked for the
+    - **Textured style, 2026-12-03 (d57c9d6).** Ryan asked for the
       ground's real art as an option: "Draw: textured" (MapStyle
       'textured': the clean page and palette, then lib/mapTexture).
       - `renderZoneTopDown`: the zone's visible model (parseZoneFile, with
@@ -3897,6 +3897,17 @@ rather than solved.
       - Not done: no option to brighten dark interiors; town room
         interiors (lib/zoneRooms) aren't merged, so shop floors under a
         roof show the roof faded.
+    - **Textured polish, 2026-12-04 (uncommitted).**
+      - Town interiors merged into the model as the Zones tab does
+        (roomFileIds, fileIdPath, mergeRooms; `?norooms=1` leaves them
+        out). Bastok Markets' shops show their wooden floors; Port Jeuno's
+        gatehouses their tiles.
+      - Dark ground lifted (`lift`): luminance l -> l + (1 - l)^3 x 0.45,
+        colour scaled to match; light ground nearly unchanged. Port Jeuno's
+        black passages read; East Ronfaure's forest floor a lighter green.
+      - Out-of-reach art follows the drawn map's own fade into the paper
+        (weight 0.45 x distance from the paper colour / 90). It had laid
+        flat grey blocks over the sea floor round Bastok Markets.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

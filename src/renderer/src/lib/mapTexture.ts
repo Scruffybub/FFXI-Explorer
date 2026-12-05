@@ -200,7 +200,7 @@ export function texturedGround(map: ZoneMap, art: Uint8ClampedArray): ZoneMap {
     for (let x = 0; x < W; x++) {
       const i = y * W + x, o = i * 4, h = top[i]
       if (h === Infinity || map.ink[i] || art[o + 3] === 0) continue
-      let c = [art[o], art[o + 1], art[o + 2]]
+      let c = lift(art[o], art[o + 1], art[o + 2])
       if (map.reach[i]) {
         // The relief the flat art hides: light from the north-west on the
         // slope (DAT y down) and the drawn map's contour lines, fainter.
@@ -213,12 +213,31 @@ export function texturedGround(map: ZoneMap, art: Uint8ClampedArray): ZoneMap {
         }
         for (let k = 0; k < 3; k++) rgba[o + k] = c[k]
       } else {
-        for (let k = 0; k < 3; k++) rgba[o + k] = c[k] * FADED + map.rgba[o + k] * (1 - FADED)
+        // As much art as the drawn map has ground here: it fades out of reach
+        // into the paper (mapMaker fadePx), and so does the art, rather than
+        // laying flat grey blocks over the sea floor round a town.
+        const away = Math.abs(map.rgba[o] - PAPER[0]) + Math.abs(map.rgba[o + 1] - PAPER[1]) + Math.abs(map.rgba[o + 2] - PAPER[2])
+        const f = FADED * Math.min(1, away / 90)
+        for (let k = 0; k < 3; k++) rgba[o + k] = c[k] * f + map.rgba[o + k] * (1 - f)
       }
     }
   }
   return { ...map, rgba }
 }
+
+/**
+ * Dark ground lifted, light ground left nearly alone: indoor floors carry
+ * the game's dim baked light (Port Jeuno's gatehouse passages read black).
+ * Luminance l goes to l + (1 - l)^3 x LIFT, the colour scaled to match.
+ */
+function lift(r: number, g: number, b: number): number[] {
+  const l = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+  const u = 1 - l, to = l + u * u * u * LIFT
+  if (l < 0.02) return [to * 255, to * 255, to * 255]
+  const k = to / l
+  return [Math.min(255, r * k), Math.min(255, g * k), Math.min(255, b * k)]
+}
+const LIFT = 0.45
 
 /** Hill shading on the art (the drawn styles use 0.4-0.45 on flat colour). */
 const RELIEF = 0.3
@@ -227,3 +246,5 @@ const CONTOUR = 0.3
 const CONTOUR_INK = [44, 44, 50]
 /** Ground out of reach (roofs, ledges): the art at this share over the drawn map. */
 const FADED = 0.45
+/** The clean palette's paper (mapMaker PALETTES.clean.paper), which the textured style draws on. */
+const PAPER = [246, 244, 239]
