@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { parseMinimapDat, parseZoneCollision, type ParsedCollision } from '../lib/ffxi-dat'
+import { parseMinimapDat, parseTexturesFromDat, parseZoneCollision, parseZoneFile, type ParsedCollision, type ParsedZone } from '../lib/ffxi-dat'
+import { renderZoneTopDown, texturedGround } from '../lib/mapTexture'
 import { drawZoneMap, type MapStyle, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { alignToGameMap, gameFootprint, gameLandMask, toGamePage, type Alignment } from '../lib/mapAlign'
@@ -248,6 +249,8 @@ export default function MapViewer({
   const [style, setStyle] = useState<MapStyle>('clean')
   // The zone's collision, read once a zone: restyling redraws from it.
   const collision = useRef<{ zoneId: number; col: ParsedCollision | null } | null>(null)
+  // The zone's visible model, read once a zone for the textured style.
+  const model = useRef<{ zoneId: number; zone: ParsedZone } | null>(null)
   // Bumped by each draw and zone change: a draw still trying pages stops when it's stale.
   const drawToken = useRef(0)
 
@@ -311,6 +314,24 @@ export default function MapViewer({
       } else if (all.length) {
         map = drawZoneMap(col, { style: st, seeds })
         alignNote = `own grid (the game's map didn't fit${all.length > 1 ? ` any of its ${all.length} pages` : ''}: ${Math.round(bestFit * 100)}% at best)`
+      }
+      if (st === 'textured') {
+        // The zone's own ground art from above (lib/mapTexture). Its model is
+        // read once a zone, with the companion texture file some zones keep.
+        setDrawn({ status: 'drawing', note: "Painting the ground from the zone's textures…" })
+        await new Promise(r => setTimeout(r, 30))
+        if (token !== drawToken.current) return
+        if (model.current?.zoneId !== zone.id) {
+          let extra: ReturnType<typeof parseTexturesFromDat> | undefined
+          const texPath = zone.modelPath.replace(/(\d+)\.DAT$/i, (_m, n) => `${Number(n) + 1}.DAT`)
+          if (texPath !== zone.modelPath && await window.ffxi.fileExists(ffxiPath, texPath)) {
+            try { extra = parseTexturesFromDat(await window.ffxi.readDat(ffxiPath, texPath)) } catch { /* optional */ }
+          }
+          model.current = { zoneId: zone.id, zone: parseZoneFile(await window.ffxi.readDat(ffxiPath, zone.modelPath), undefined, extra) }
+        }
+        const art = renderZoneTopDown(model.current.zone, map)
+        if (CENSUS) Object.assign(window, { __mapArt: art })
+        map = texturedGround(map, art)
       }
       if (token !== drawToken.current) return
       if (CENSUS) Object.assign(window, { __mapAlign: { align, map, game, land: game ? gameLandMask(game) : null, col, seeds } })
@@ -551,6 +572,7 @@ export default function MapViewer({
           <span className="map-pages" title="Draw a plan of the zone from its collision data: the ground you can walk on, coloured by ground type, with walls, cliffs and ledges inked.">
             <button className={showDrawn && style === 'clean' ? 'active' : ''} onClick={() => draw('clean')}>Draw: clean</button>
             <button className={showDrawn && style === 'parchment' ? 'active' : ''} onClick={() => draw('parchment')}>Draw: parchment</button>
+            <button className={showDrawn && style === 'textured' ? 'active' : ''} onClick={() => draw('textured')}>Draw: textured</button>
           </span>
           <button className="map-save" onClick={savePng}>Save PNG</button>
         </div>

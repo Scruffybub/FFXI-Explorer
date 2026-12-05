@@ -3850,7 +3850,7 @@ rather than solved.
         read the eight ROM folders the table uses. 56 zones reach nothing
         from their NPC and monster spots (arenas, Ceizak, Ruhotz, Mount
         Kamihr...), so the page shows every floor.
-    - **Every map page in the install, 2026-12-03 (uncommitted).** A scan of
+    - **Every map page in the install, 2026-12-03 (ba29383).** A scan of
       all 52,860 DATs for a map header (`m_` at 0, the texture name at
       0x31; scratchpad mapscan.cjs) found 1,369 pages. New: 90 pages for 39
       zones, added to `EXTRA_MAP_PATHS`: Abyssea (9) and Dynamis (10,
@@ -3870,6 +3870,33 @@ rather than solved.
         Tower (placeholders only), Apollyon, Temenos, the Spires, Mog
         Garden, the Dynamis [D] cities, Mount Kamihr, Reisenjima Henge and
         Sanctorium, other instanced areas.
+    - **Textured style, 2026-12-03 (uncommitted).** Ryan asked for the
+      ground's real art as an option: "Draw: textured" (MapStyle
+      'textured': the clean page and palette, then lib/mapTexture).
+      - `renderZoneTopDown`: the zone's visible model (parseZoneFile, with
+        the companion texture DAT as App reads it) drawn by an orthographic
+        camera over exactly the map's frame, one pixel per map pixel, in
+        DAT space (the collision's; ZoneViewer turns both over at the root).
+        Sky, weather, D3M, sprite and celestial meshes left out (their
+        filters moved to lib/zoneMeshKinds, shared with ZoneViewer).
+        Unlit, texel x vertex colour x 2 (the parser reads 128 as 0.5).
+        Transparency by the game's rules: `_` cut-out at 0.375, 0x8000
+        blended, else opaque.
+      - Roofs, ceilings and canopies: a float texture of `ZoneMap.heights`
+        (topmost floor per pixel) and the fragment shader drops anything
+        more than 2.5 units above it (KEEP_ABOVE).
+      - `texturedGround`: the art on floor pixels; walkable at full with
+        hill shading (0.3) and contour lines at 30% of the ink; out of reach
+        (roofs, ledges) at 45% over the drawn map; ink on top.
+      - Checked: Port Jeuno (streets, docks; the gatehouse passages read
+        nearly black, their baked indoor light), Gustav Tunnel (pale
+        limestone; 99.9% of the floor drawn), East Ronfaure (paths and the
+        stream through the forest floor), Riverne A01 (18k placements, about
+        2 s more than clean). The model is read once a zone (MapViewer
+        `model` ref). Census `__mapArt` holds the raw render.
+      - Not done: no option to brighten dark interiors; town room
+        interiors (lib/zoneRooms) aren't merged, so shop floors under a
+        roof show the roof faded.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

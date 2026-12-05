@@ -30,7 +30,8 @@ import type { ParsedCollision } from './ffxi-dat'
  * to Bastok Mines all fall where the game draws them).
  */
 
-export type MapStyle = 'clean' | 'parchment'
+/** textured: the clean page with the zone's own ground art (lib/mapTexture). */
+export type MapStyle = 'clean' | 'parchment' | 'textured'
 
 export interface ZoneMap {
   width: number
@@ -93,7 +94,7 @@ const MARGIN = 30
 type RGB = [number, number, number]
 
 /** Ground types (CollisionParser `terrain`): 1 path, 2 grass, 3 sand, 4 snow, 5 stone, 6 metal, 7 wood, 8 shallow water, 9 deep water. */
-const PALETTES: Record<MapStyle, { paper: RGB; ink: RGB; high: RGB; hatch: RGB; deep: RGB; ground: RGB[]; shade: number }> = {
+const PALETTES: Record<'clean' | 'parchment', { paper: RGB; ink: RGB; high: RGB; hatch: RGB; deep: RGB; ground: RGB[]; shade: number }> = {
   clean: {
     paper: [246, 244, 239],
     ink: [52, 52, 56],
@@ -271,7 +272,7 @@ export function drawZoneMap(col: ParsedCollision, opts: {
   const contour = [2, 4, 5, 10, 20, 25, 50].find(c => span / c <= 18) ?? 100
   const band = (h: number) => Math.floor(h / contour)
 
-  const pal = PALETTES[style]
+  const pal = PALETTES[style === 'parchment' ? 'parchment' : 'clean']
   const rgba = new Uint8ClampedArray(width * height * 4)
   const ink = new Uint8Array(width * height)
   // Hatching: lines across the page every HATCH pixels or so (the game hatches its cliffs).
