@@ -3828,7 +3828,8 @@ rather than solved.
         Abdhaljs Isle, Riverne B01.
       - Wrong and still accepted (from before): Yahse Hunting Grounds
         (0/12 at 0.3, drawn bigger than the page) and Yhoator Jungle
-        (1/4). Wiki NPC squares for 22 zones: scratchpad
+        (1/4). Scale fixed 2026-12-04 (see "Scale by coverage" below);
+        position still a square out. Wiki NPC squares for 22 zones: scratchpad
         sweep/wiki-npcs.txt (not in the repo).
     - **Zones with no game map, 2026-12-03 (86f28d4).**
       - The placeholder plates were never shown: no zone lists one (they
@@ -3908,7 +3909,7 @@ rather than solved.
       - Out-of-reach art follows the drawn map's own fade into the paper
         (weight 0.45 x distance from the paper colour / 90). It had laid
         flat grey blocks over the sea floor round Bastok Markets.
-    - **Outline style, 2026-12-04 (uncommitted).** Ryan: black and white,
+    - **Outline style, 2026-12-04 (85b2116).** Ryan: black and white,
       "purely a sort of outline of the collision info", so a user can colour
       it in. "Draw: outline" (MapStyle 'outline').
       - mapMaker `outlineOnly`, after the normal drawing: the ink mask the
@@ -3921,6 +3922,29 @@ rather than solved.
       - Checked: Bastok Markets (closed wall and building outlines, fountain
         rings) and East Ronfaure (zone edge, roads as double lines, a few
         small tick marks where grass patches meet the forest floor).
+    - **Scale by coverage, 2026-12-04 (uncommitted).** The jungle pages
+      (Yhoator, Yuhtunga, Yahse) draw trees, not painted land, so they fit
+      by outline, and the outline score kept rising past the right scale:
+      Yhoator 0.35 at 0.2 with 96% of our ground on the page's drawing,
+      0.42 at 0.3 with 60%. mapAlign now ranks the round scales by score x
+      coverage (`coverage`, the share of our reachable ground on
+      `gameDrawing`'s footprint). All three jungles now 0.2.
+      - Full sweep (scratchpad sweep/results7.jsonl): 148 -> 146 fits.
+        Lost Den of Rancor (wrong before: our ground in a corner, off the
+        drawing) and Mamool Ja Training Grounds (wrong at both scales by
+        eye). Moved, all better by eye: Dynamis - Windurst 0.8 -> 0.5,
+        Dynamis - Jeuno 1.5 -> 0.8, Eastern Adoulin 1.25 -> 0.8, Cirdas
+        Caverns 0.4 -> 0.3, Caedarva Mire 0.25 -> 0.2, Yorcia Weald 0.3 ->
+        0.25.
+      - NPC check (22 zones): 190 of 250 in the wiki's square (192 before),
+        39 one off (29), the rest further (29 -> 21). Castle Oztroja's
+        Antiqix 7 off -> exact. Yahse total error 19 -> 13 squares,
+        Yhoator 5 -> 4, Yuhtunga 1 -> 3.
+      - Still open: the jungles' position. At 0.2 their NPCs are one square
+        out, the same way within a zone (Yahse one left, Yhoator one right
+        and down). The tree art is wider than the paths, so neither the
+        outline nor coverage pins the place; ranking positions by score x
+        coverage too (tried) changed nothing.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

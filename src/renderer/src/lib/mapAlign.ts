@@ -117,6 +117,7 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
   const ink = gameInk(page)
   const grid = findGrid(ink, W, H)
   const land = gameLand(page, grid)
+  const drawing = gameDrawing(page)
   let fit: Fit | null = landFit(map, W, H, land)
   let method: Alignment['method'] = 'land'
   if (!fit || fit.v < LAND_OK) {
@@ -149,7 +150,8 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
   if (!snapped && method === 'outline' && fit.score) {
     const full = fit.score, coarse = fit.coarse ?? fit.score
     const inner = grid.cell * CELLS, b = map.bounds
-    let pick: Fit | null = null, pickStd: Fit | null = null
+    // The best place at each scale, by the outline score.
+    const best = new Map<number, Fit>()
     for (const sc of ROUND_SCALES) {
       const ox0 = grid.x0 - sc * b.minX - 20, ox1 = grid.x0 + inner - sc * b.maxX + 20
       const oy0 = grid.y0 + sc * b.maxZ - 20, oy1 = grid.y0 + inner + sc * b.minZ + 20
@@ -170,14 +172,25 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
             if (v > at.v) at = { ox, oy, v }
           }
         }
-        if (!pick || at.v > pick.v) pick = { s: sc, ox: at.ox, oy: at.oy, v: at.v }
-        if (STANDARD_SCALES.includes(sc) && (!pickStd || at.v > pickStd.v)) pickStd = { s: sc, ox: at.ox, oy: at.oy, v: at.v }
+        if (!best.has(sc) || at.v > best.get(sc)!.v) best.set(sc, { s: sc, ox: at.ox, oy: at.oy, v: at.v })
       }
     }
-    // A standard scale rescues a fit that fails at every other: it doesn't
-    // override one that passes (Yhoator and Yuhtunga Jungle and Yahse Hunting
-    // Grounds pass at 0.3 and 0.25, and at 0.4 none of their NPCs land in
-    // the wiki's squares).
+    // Scales are ranked by the score times the share of our ground on the
+    // page's drawing (coverage). The outline score alone creeps up as the
+    // map grows past the drawing: Yhoator Jungle and Yahse Hunting Grounds
+    // scored 0.35/0.39 at 0.2 with 96%/89% on the drawing, and 0.42/0.46 at
+    // 0.3 with 60%/52% (2026-12-04), and 0.3 put none of their NPCs right.
+    // The map sweep after: Dynamis - Jeuno and Windurst, Eastern Adoulin,
+    // Cirdas Caverns, Caedarva Mire and Yorcia Weald moved off scales that
+    // spilled past the drawing; Den of Rancor's wrong fit is now rejected.
+    // Ties (nothing on the drawing at any scale) go to the score.
+    let pick: Fit | null = null, pickStd: Fit | null = null, pickRank = -1
+    for (const f of best.values()) {
+      const rank = f.v * coverage(map, drawing.foot, W, H, f.s, f.ox, f.oy)
+      if (rank > pickRank || (rank === pickRank && pick && f.v > pick.v)) { pick = f; pickRank = rank }
+      if (STANDARD_SCALES.includes(f.s) && (!pickStd || f.v > pickStd.v)) pickStd = f
+    }
+    // A standard scale rescues a fit that fails at every other.
     if (pickStd && pick && pick.v < OUTLINE_OK && pickStd.v >= pick.v * STANDARD_PREFER) pick = pickStd
     if (pick) { fit = pick; snapped = true }
   }
@@ -189,21 +202,8 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
   // Silvermines, The Boyahda Tree and Riverne A01 shrank onto the compass
   // rose. Any outline fit with almost nothing on it (ON_DRAWN_MIN) is on
   // the compass or a label. Land fits are judged by the land already.
-  let onDrawn = 1, onRose = 0
-  {
-    const { foot, compass } = gameDrawing(page)
-    let on = 0, rose = 0, all = 0
-    const step = Math.max(1, Math.round(Math.sqrt(map.reach.length / 20000)))
-    for (let y = 0; y < map.height; y += step) for (let x = 0; x < map.width; x += step) {
-      if (!map.reach[y * map.width + x]) continue
-      const wx = map.bounds.minX + (x + 0.5 - map.pad) / map.scale, wz = map.bounds.maxZ - (y + 0.5 - map.pad) / map.scale
-      const gx = Math.floor(ox + s * wx), gy = Math.floor(oy - s * wz)
-      all++
-      if (gx >= 0 && gy >= 0 && gx < W && gy < H) { if (foot[gy * W + gx]) on++; if (compass[gy * W + gx]) rose++ }
-    }
-    if (method === 'outline') onDrawn = all ? on / all : 0
-    onRose = all ? rose / all : 0
-  }
+  const onDrawn = method === 'outline' ? coverage(map, drawing.foot, W, H, s, ox, oy) : 1
+  const onRose = coverage(map, drawing.compass, W, H, s, ox, oy)
   const rescued = method === 'outline' && fit.v < OUTLINE_OK
   const inner = grid.cell * CELLS
   return {
@@ -217,6 +217,20 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
       maxZ: (oy - grid.y0) / s, minZ: (oy - grid.y0 - inner) / s,
     },
   }
+}
+
+/** Share of our reachable ground that lands on `foot` (game page pixels) at scale s, offset ox, oy. */
+function coverage(map: ZoneMap, foot: Uint8Array, W: number, H: number, s: number, ox: number, oy: number): number {
+  let on = 0, all = 0
+  const step = Math.max(1, Math.round(Math.sqrt(map.reach.length / 20000)))
+  for (let y = 0; y < map.height; y += step) for (let x = 0; x < map.width; x += step) {
+    if (!map.reach[y * map.width + x]) continue
+    const wx = map.bounds.minX + (x + 0.5 - map.pad) / map.scale, wz = map.bounds.maxZ - (y + 0.5 - map.pad) / map.scale
+    const gx = Math.floor(ox + s * wx), gy = Math.floor(oy - s * wz)
+    all++
+    if (gx >= 0 && gy >= 0 && gx < W && gy < H && foot[gy * W + gx]) on++
+  }
+  return all ? on / all : 0
 }
 
 /** Our walkable ground over the game's painted land, by overlap. */
