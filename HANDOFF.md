@@ -4020,7 +4020,7 @@ rather than solved.
       - The sheet is 512 px, so it is soft at 2200 px. Ryan's 2000 px copy is
         sharper: see the next entry.
       - `pageGrid` (mapAlign) is the grid finder, exported.
-    - **A parchment picture of the player's own, 2026-12-05 (uncommitted).**
+    - **A parchment picture of the player's own, 2026-12-05 (2b7577d).**
       "Parchment image…" beside "Draw: parchment" picks a picture (main
       `parchment:pick`, a file dialog); only its path is kept, as
       `parchmentImage` in settings.json, and only the main process reads it
@@ -4038,6 +4038,18 @@ rather than solved.
       - Tested through the remembered path (the file dialog can't be driven
         from the harness): Ryan's picture, a gridless gradient, a path that
         doesn't exist, and the ✕ (settings.json back to its two keys).
+    - **Fit cache, 2026-12-05 (uncommitted).** The page match (which game
+      page, which part, the fit) doesn't depend on the style, so draw()
+      remembers it per install + zone + page for the session (`fitCache`,
+      MapViewer), stored under both the viewed page and the page it matched.
+      A style switch on the same zone skips the whole search.
+      - The search always draws in 'clean' now (it already did for parts);
+        the chosen style is drawn once afterwards with the cached fit.
+      - Castle Zvahl Keep [S]: clean 58 s first, then outline 1 s, textured
+        3 s, parchment 24 s (that one is the session's first sheet build,
+        about 18 s); each still "matches the game's map page 1 for the part".
+      - Not cached across restarts, and a failed search is cached too, so a
+        zone that doesn't fit only pays the long search once a session.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

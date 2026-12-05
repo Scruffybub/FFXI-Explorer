@@ -306,6 +306,16 @@ async function ownSheet(): Promise<{ name: string; sheet: Parchment | null } | n
   return ownSheetCache
 }
 
+/**
+ * What lining a zone up with its game pages found, kept for the session by
+ * zone and the page viewed when Draw was pressed (and the page it moved to):
+ * drawing the zone again, in another style or after a look elsewhere, skips
+ * the search (over a minute for some zones). The fit is found on the clean
+ * style's draw, so it is the same for every style.
+ */
+type FitFound = { align: Alignment | null; gameIndex: number; part: { seeds: Seed[]; band?: [number, number] } | null; bestFit: number }
+const fitCache = new Map<string, FitFound>()
+
 /** Fit scales to the viewport; the fixed steps are for reading fine labels. */
 type Zoom = 'fit' | 1 | 2
 
@@ -399,7 +409,7 @@ export default function MapViewer({
       // The draw the fit is found from counts deep water as ground (the
       // game's plates paint rivers and harbours as land; mapMaker deepWater);
       // the page shown is drawn again without it.
-      let map = drawZoneMap(col, { style: st, seeds, deepWater: all.length > 0 })
+      const fitKey = (i: number) => `${ffxiPath}|${zone.id}|${i}`
       // Line the grid up with the game's own map when the shapes fit
       // (lib/mapAlign); else the page keeps its own grid. The page being
       // viewed is tried first; if it doesn't fit, the zone's other pages, one
@@ -410,13 +420,22 @@ export default function MapViewer({
       const viewed = Math.min(page, Math.max(0, all.length - 1))
       const order = all.length ? [viewed, ...all.map((_, i) => i).filter(i => i !== viewed)] : []
       let game: MapPage | null = null, gameIndex = -1, bestFit = 0
-      for (const i of order) {
+      let part: { seeds: Seed[]; band?: [number, number] } | null = null
+      const known = all.length ? fitCache.get(fitKey(viewed)) : undefined
+      // Drawn once to find the fit (clean: the fit is the same for every
+      // style); a zone without a game page is drawn once, in its style.
+      let map = known ? null : drawZoneMap(col, { style: all.length ? 'clean' : st, seeds, deepWater: all.length > 0 })
+      if (known) {
+        ({ align, gameIndex, part, bestFit } = known)
+        game = gameIndex >= 0 ? all[gameIndex] : null
+      }
+      for (const i of known || !map ? [] : order) {
         if (i !== viewed) {
           setDrawn({ status: 'drawing', note: `Page ${pageLabel(all[viewed], viewed)} didn't fit; trying the others (${order.indexOf(i)} of ${order.length - 1})…` })
           await new Promise(r => setTimeout(r, 30))
           if (token !== drawToken.current) return
         }
-        const a = alignToGameMap(map, all[i])
+        const a = alignToGameMap(map!, all[i])
         if (a) bestFit = Math.max(bestFit, a.fit)
         if (a && a.ok && (!align || a.fit > align.fit)) { align = a; game = all[i]; gameIndex = i }
         // The viewed page fitting is enough: it's the one asked for.
@@ -426,8 +445,7 @@ export default function MapViewer({
       // Delkfutt's floors, Bibiki Bay's isle) or whose levels stand over each
       // other has each part on a page of its own, so each part is tried alone
       // (zoneParts), the viewed page first (the map sweep, 2026-12-04/05).
-      let part: { seeds: Seed[]; band?: [number, number] } | null = null
-      if (!align && all.length) {
+      if (!known && !align && all.length) {
         const parts = zoneParts(col, seeds)
         const drawnParts: (ZoneMap | null)[] = parts.map(() => null)
         let tries = 0
@@ -435,10 +453,15 @@ export default function MapViewer({
           setDrawn({ status: 'drawing', note: `No page fits the whole zone; trying its ${parts.length} separate parts one at a time (${++tries} of ${parts.length * order.length})…` })
           await new Promise(r => setTimeout(r, 30))
           if (token !== drawToken.current) return
-          const m = drawnParts[k] ??= drawZoneMap(col, { style: st, seeds: parts[k].seeds, band: parts[k].band, deepWater: true })
+          const m = drawnParts[k] ??= drawZoneMap(col, { style: 'clean', seeds: parts[k].seeds, band: parts[k].band, deepWater: true })
           const a = alignToGameMap(m, all[i], { standardOnly: true })
           if (a && a.ok && a.onDrawn >= PART_ON_DRAWN) { align = a; game = all[i]; gameIndex = i; part = parts[k]; break search }
         }
+      }
+      if (!known && all.length) {
+        const found: FitFound = { align, gameIndex, part, bestFit }
+        fitCache.set(fitKey(viewed), found)
+        if (gameIndex >= 0) fitCache.set(fitKey(gameIndex), found)
       }
       if (CENSUS) Object.assign(window, { __mapAlignRaw: align })
       if (align && game) {
@@ -452,6 +475,8 @@ export default function MapViewer({
         map = drawZoneMap(col, { style: st, seeds })
         alignNote = `own grid (the game's map didn't fit${all.length > 1 ? ` any of its ${all.length} pages` : ''}: ${Math.round(bestFit * 100)}% at best)`
       }
+      // (Always set by here; this keeps the type honest.)
+      if (!map) map = drawZoneMap(col, { style: st, seeds })
       let sheet: Parchment | null = null
       if (st === 'parchment') {
         // The game's sheet is square: a map on its own grid is drawn square
