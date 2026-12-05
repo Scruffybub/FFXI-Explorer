@@ -174,6 +174,11 @@ export function drawZoneMap(col: ParsedCollision, opts: {
    * that way; the map sweep, 2026-12-02). The page drawn leaves it out.
    */
   deepWater?: boolean
+  /**
+   * Only the floors between these heights (DAT y): one level of a dungeon
+   * whose levels stand over each other, as the game gives each its own page.
+   */
+  band?: [number, number]
 } = {}): ZoneMap {
   const style = opts.style ?? 'clean'
   const maxSize = TESTF()?.size ?? opts.maxSize ?? 2048
@@ -199,6 +204,14 @@ export function drawZoneMap(col: ParsedCollision, opts: {
   }
   if (!floors) throw new Error('This zone has no walkable ground in its collision data.')
   const plants = leaveOutPlants(col, kind)
+  if (opts.band) {
+    const [lo, hi] = opts.band
+    for (let t = 0; t < triangles; t++) {
+      if (kind[t] !== 1 && kind[t] !== 3) continue
+      const y = (v[ix[t * 3] * 3 + 1] + v[ix[t * 3 + 1] * 3 + 1] + v[ix[t * 3 + 2] * 3 + 1]) / 3
+      if (y < lo || y > hi) kind[t] = 0
+    }
+  }
   let deepWater = !!opts.deepWater
   let meshReached = meshReach(col, kind, seeds, deepWater)
 
@@ -692,6 +705,37 @@ export function seedIslands(col: ParsedCollision, seeds: Seed[], deepWater = fal
     g.area += Math.abs((v[b] - v[a]) * (v[c + 2] - v[a + 2]) - (v[b + 2] - v[a + 2]) * (v[c] - v[a])) / 2
   }
   return [...groups.values()].sort((p, q) => q.area - p.area)
+}
+
+/**
+ * The seeds' levels, for a dungeon whose levels stand over each other and join
+ * by ramps and stairs (one island, so seedIslands can't part them): heights
+ * split where 2.5-unit bands hold almost no seeds, each level at least
+ * minShare of them, with its height band for drawZoneMap's band. Crawlers'
+ * Nest, Castle Zvahl Keep [S], Ifrit's Cauldron, Mamook and the Shrine of
+ * Ru'Avitau fit a page a level this way (the map sweep, 2026-12-05).
+ */
+export function seedLevels(seeds: Seed[], minShare = 0.03): { seeds: Seed[]; band: [number, number] }[] {
+  const B = 2.5, EMPTY = 0.004
+  const s = [...seeds].sort((a, b) => a[1] - b[1])
+  const bin = (y: number) => Math.floor(y / B)
+  const count = new Map<number, number>()
+  for (const p of s) count.set(bin(p[1]), (count.get(bin(p[1])) ?? 0) + 1)
+  const few = (c: number) => (count.get(c) ?? 0) <= seeds.length * EMPTY
+  const out: Seed[][] = []
+  let cur: Seed[] = []
+  for (let k = 0; k < s.length; k++) {
+    cur.push(s[k])
+    const next = s[k + 1]
+    if (!next) break
+    const a = bin(s[k][1]), b = bin(next[1])
+    // A boundary: a near-empty band between this seed and the next, or the next's own.
+    let split = b !== a && few(b)
+    for (let c = a + 1; c < b && !split; c++) if (few(c)) split = true
+    if (split) { out.push(cur); cur = [] }
+  }
+  if (cur.length) out.push(cur)
+  return out.filter(g => g.length >= seeds.length * minShare).map(g => ({ seeds: g, band: [g[0][1] - 4, g[g.length - 1][1] + 4] as [number, number] }))
 }
 
 function grow(b: Bounds, x: number, z: number) {

@@ -3945,7 +3945,7 @@ rather than solved.
         and down). The tree art is wider than the paths, so neither the
         outline nor coverage pins the place; ranking positions by score x
         coverage too (tried) changed nothing.
-    - **Zones in parts, 2026-12-05 (uncommitted).** Of the 53 zones no page
+    - **Zones in parts, 2026-12-05 (6bd9a2d).** Of the 53 zones no page
       fit (sweep/results7), many are separate pieces of floor that the game
       draws one page each: the Gates (one page per half), Delkfutt's floors,
       Bibiki Bay's isle, Horutoto's towers. When no page fits the whole zone,
@@ -3972,7 +3972,34 @@ rather than solved.
         standard scale). Worst case, a zone where nothing fits: Den of Rancor
         150 s for Draw (whole zone ~70 s of it, as before). Dho Gates 45 s.
       - The other floors of a stacked zone still show as faint unreachable
-        hatching inside the part's frame (Delkfutt).
+        hatching inside the part's frame (Delkfutt). Levels (below) fix
+        that where the level is the part that fits.
+    - **Levels, 2026-12-05 (uncommitted).** A dungeon whose levels stand
+      over each other and join by ramps is one island, so the parts above
+      can't split it, but the game still gives each level a page. The seeds'
+      heights show the levels (Crawlers' Nest -35/-10/0, Castle Zvahl Keep
+      [S] -70/-50/-15/0, the Shrine of Ru'Avitau -100/-15/0/100). mapMaker
+      `seedLevels` splits the seeds where 2.5-unit height bands hold almost
+      none (0.4% of them; a plain 10-unit gap only split the Shrine, ramps
+      fill the rest), and `drawZoneMap`'s new `band` drops the floors outside
+      a level's heights (+-4 units). MapViewer `zoneParts` = the islands,
+      then the levels; Draw and the census sweep both use it.
+      - Sweep of the 53 (scratchpad sweep/all17.jsonl, pictures img17): 20
+        zones fit now, 7 more than islands alone: Castle Zvahl Keep [S]
+        (3 pages), Chocobo Circuit, Crawlers' Nest, Ifrit's Cauldron, Mamook
+        (2 pages), Outer Ra'Kaznar, the Shrine of Ru'Avitau (2 pages). Middle
+        Delkfutt's Tower fits 6 of its pages (3 before), Upper Delkfutt's 2.
+        All checked by eye; Chocobo Circuit has same-height buildings off the
+        page's drawing, and the Shrine's page 4 (its main level) is the
+        loosest: our corridors sit in its rooms, and a piece of that level
+        lies off the page.
+      - Tried and dropped: parts from the floor itself for zones with too
+        few NPCs to seed from (Ruhotz, the Salvage remnants, Nyzul, the [U]
+        instances). Their collision is thousands of loose pieces, by mesh or
+        by pixel, and only Cirdas Caverns [U] gained a right fit (Ruhotz a
+        wrong one).
+      - Draw is slower where nothing fits: Den of Rancor 195 s (8 parts x 9
+        pages after the ~70 s whole-zone try). Castle Zvahl Keep [S] 78 s.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
