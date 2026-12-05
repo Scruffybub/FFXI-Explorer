@@ -4038,7 +4038,7 @@ rather than solved.
       - Tested through the remembered path (the file dialog can't be driven
         from the harness): Ryan's picture, a gridless gradient, a path that
         doesn't exist, and the ✕ (settings.json back to its two keys).
-    - **Fit cache, 2026-12-05 (uncommitted).** The page match (which game
+    - **Fit cache, 2026-12-05 (32c00d9).** The page match (which game
       page, which part, the fit) doesn't depend on the style, so draw()
       remembers it per install + zone + page for the session (`fitCache`,
       MapViewer), stored under both the viewed page and the page it matched.
