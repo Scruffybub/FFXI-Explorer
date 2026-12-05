@@ -1,4 +1,5 @@
 import type { MapStyle, ZoneMap } from './mapMaker'
+import type { Parchment } from './mapParchment'
 
 /**
  * The map maker, stage 2 (2026-11-24): the traced plan (mapMaker) set on a
@@ -11,10 +12,13 @@ import type { MapStyle, ZoneMap } from './mapMaker'
  *  - clean: white page, a thin frame, the name in a plain face, a north
  *    arrow, a scale bar in yalms (one world unit) and a light grid.
  *
- * The grid is this page's own (15 x 15 over the map, like the game's), not
- * the game's: matching the game's letters and numbers needs each zone's map
- * scale and offset, which aren't read yet. The compass and banner go in the
- * corners the map leaves emptiest.
+ * The grid is 15 x 15 over the map, like the game's (and the game's own when
+ * the map was framed to a game page, mapAlign). The compass and banner go in
+ * the corners the map leaves emptiest.
+ *
+ * Parchment with `sheet` (2026-12-05, Ryan): the game's own blank parchment,
+ * rebuilt from the player's map pages (mapParchment), stretched so its grid
+ * is the map's; its frame, letters and numbers are the page's.
  */
 
 export interface MapPage {
@@ -28,14 +32,20 @@ export interface MapPage {
 /** Grid cells across and down, as on the game's maps (A-O, 1-15). */
 const CELLS = 15
 
-export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: string }): MapPage {
+export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: string; sheet?: Parchment | null }): MapPage {
   const parch = opts.style === 'parchment'
+  const sheet = parch ? opts.sheet ?? null : null
   // Black lines on white to colour in: no grid across the map (it would cut
   // every shape into squares), only its frame and labels.
   const outline = opts.style === 'outline'
   const s = Math.max(map.width, map.height)
   // Margin for the grid labels and the paper's edge; ink lines a pixel per ~900.
-  const margin = Math.round(s * 0.06)
+  // With the sheet: its own margin round its grid, at the map's scale.
+  const inner = sheet ? sheet.grid.cell * CELLS : 0
+  const kx = sheet ? map.width / inner : 0, ky = sheet ? map.height / inner : 0
+  const margin = sheet
+    ? Math.ceil(Math.max(sheet.grid.x0 * kx, sheet.grid.y0 * ky, (sheet.width - sheet.grid.x0 - inner) * kx, (sheet.height - sheet.grid.y0 - inner) * ky))
+    : Math.round(s * 0.06)
   const inkR = Math.max(1, Math.round(s / 900))
   const W = map.width + margin * 2, H = map.height + margin * 2
   const canvas = document.createElement('canvas')
@@ -65,6 +75,19 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
     }
   }
   ctx.putImageData(paper, 0, 0)
+  if (sheet) {
+    const sc = document.createElement('canvas')
+    sc.width = sheet.width
+    sc.height = sheet.height
+    const sd = sc.getContext('2d')!.createImageData(sheet.width, sheet.height)
+    sd.data.set(sheet.rgba)
+    sc.getContext('2d')!.putImageData(sd, 0, 0)
+    ctx.fillStyle = 'rgb(0,0,0)'
+    ctx.fillRect(0, 0, W, H)
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(sc, margin - sheet.grid.x0 * kx, margin - sheet.grid.y0 * ky, sheet.width * kx, sheet.height * ky)
+  }
 
   // ── The map: its ground, then its ink thickened, mottled like the paper ──
   const body = ctx.createImageData(map.width, map.height)
@@ -99,20 +122,23 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
     ctx.beginPath(); ctx.moveTo(margin + k * cw, margin); ctx.lineTo(margin + k * cw, margin + map.height); ctx.stroke()
     ctx.beginPath(); ctx.moveTo(margin, margin + k * ch); ctx.lineTo(margin + map.width, margin + k * ch); ctx.stroke()
   }
-  ctx.strokeStyle = parch ? 'rgba(86,56,30,0.8)' : 'rgba(60,60,70,0.6)'
-  ctx.lineWidth = Math.max(1.5, s / 700)
-  ctx.strokeRect(margin, margin, map.width, map.height)
-  const labelPx = Math.round(margin * 0.36)
-  ctx.fillStyle = parch ? 'rgb(86,56,30)' : 'rgb(80,80,90)'
-  ctx.font = `${parch ? '' : '600 '}${labelPx}px ${parch ? 'Georgia, "Times New Roman", serif' : '"Segoe UI", Arial, sans-serif'}`
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  for (let k = 0; k < CELLS; k++) {
-    const letter = String.fromCharCode(65 + k), num = String(k + 1)
-    ctx.fillText(letter, margin + (k + 0.5) * cw, margin / 2)
-    ctx.fillText(letter, margin + (k + 0.5) * cw, H - margin / 2)
-    ctx.fillText(num, margin / 2, margin + (k + 0.5) * ch)
-    ctx.fillText(num, W - margin / 2, margin + (k + 0.5) * ch)
+  // The sheet has its own frame, letters and numbers.
+  if (!sheet) {
+    ctx.strokeStyle = parch ? 'rgba(86,56,30,0.8)' : 'rgba(60,60,70,0.6)'
+    ctx.lineWidth = Math.max(1.5, s / 700)
+    ctx.strokeRect(margin, margin, map.width, map.height)
+    const labelPx = Math.round(margin * 0.36)
+    ctx.fillStyle = parch ? 'rgb(86,56,30)' : 'rgb(80,80,90)'
+    ctx.font = `${parch ? '' : '600 '}${labelPx}px ${parch ? 'Georgia, "Times New Roman", serif' : '"Segoe UI", Arial, sans-serif'}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    for (let k = 0; k < CELLS; k++) {
+      const letter = String.fromCharCode(65 + k), num = String(k + 1)
+      ctx.fillText(letter, margin + (k + 0.5) * cw, margin / 2)
+      ctx.fillText(letter, margin + (k + 0.5) * cw, H - margin / 2)
+      ctx.fillText(num, margin / 2, margin + (k + 0.5) * ch)
+      ctx.fillText(num, W - margin / 2, margin + (k + 0.5) * ch)
+    }
   }
 
   // ── Banner and compass in the emptiest corners ──

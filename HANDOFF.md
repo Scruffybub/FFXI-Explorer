@@ -3974,7 +3974,7 @@ rather than solved.
       - The other floors of a stacked zone still show as faint unreachable
         hatching inside the part's frame (Delkfutt). Levels (below) fix
         that where the level is the part that fits.
-    - **Levels, 2026-12-05 (uncommitted).** A dungeon whose levels stand
+    - **Levels, 2026-12-05 (1f2d355).** A dungeon whose levels stand
       over each other and join by ramps is one island, so the parts above
       can't split it, but the game still gives each level a page. The seeds'
       heights show the levels (Crawlers' Nest -35/-10/0, Castle Zvahl Keep
@@ -4000,6 +4000,27 @@ rather than solved.
         wrong one).
       - Draw is slower where nothing fits: Den of Rancor 195 s (8 parts x 9
         pages after the ~70 s whole-zone try). Castle Zvahl Keep [S] 78 s.
+    - **The game's parchment, 2026-12-05 (uncommitted).** Ryan sent a blank
+      copy of the game's map sheet (2000 px) for "Draw: parchment". It is
+      the game's art and the repo is public, so it isn't shipped; instead
+      `lib/mapParchment` rebuilds the same sheet from the player's own
+      install: every area map is drawn on it, so over the first page of each
+      zone (196 pages; the 115-odd whose grid is found at the usual place,
+      x0 16.9, y0 17.1, cell 31.87 of 512) each pixel's 80th percentile by
+      brightness, with each page's drawing, land and (grown 14 px) compass
+      rose left out, is the blank sheet. A median left the banners' and
+      roses' thin edges in; the bright-leaning pick drops them, and the
+      sheet's own grid and letters, on every page, stay. ~18 s, once a
+      session (MapViewer `gameSheet`, kept in memory: no cache file).
+      - `composeMapPage(..., { sheet })` stretches the sheet so its grid is
+        the map's (exact for a map framed to a game page) and leaves out its
+        own frame and labels; banner and compass rose are still ours. A map
+        on its own grid is redrawn square for parchment, round its middle,
+        so the sheet isn't stretched (Cloister of Flames was 1422 x 2294).
+      - The sheet is 512 px, so it is soft at 2200 px. Ryan's 2000 px copy is
+        sharper; letting a player pick such a file of their own (not
+        shipped) is the obvious next step if he wants it.
+      - `pageGrid` (mapAlign) is the grid finder, exported.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

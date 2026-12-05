@@ -5,6 +5,7 @@ import { mergeRooms, roomFileIds } from '../lib/zoneRooms'
 import { fileIdPath } from '../lib/fileTable'
 import { drawZoneMap, seedIslands, seedLevels, type MapStyle, type Seed, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
+import { blankParchment, type Parchment } from '../lib/mapParchment'
 import { alignToGameMap, gameFootprint, gameLandMask, toGamePage, type Alignment } from '../lib/mapAlign'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
@@ -266,6 +267,30 @@ async function mapReach(ffxiPath: string, zoneId: number) {
 }
 if (CENSUS) Object.assign(window, { __mapReach: mapReach, __mapSweep: mapSweep, __mapZones: () => ZONES.map(z => [z.id, z.name, z.mapPaths.length, z.mapPaths]) })
 
+/**
+ * The game's blank parchment for "Draw: parchment" (lib/mapParchment), built
+ * once a session from the first page of every zone in the player's install.
+ */
+let sheetCache: { ffxiPath: string; sheet: Parchment | null } | null = null
+async function gameSheet(ffxiPath: string): Promise<Parchment | null> {
+  if (sheetCache?.ffxiPath === ffxiPath) return sheetCache.sheet
+  const pages: { width: number; height: number; rgba: Uint8ClampedArray }[] = []
+  const seen = new Set<string>()
+  for (const z of ZONES) {
+    const path = z.mapPaths[0]
+    if (!path || seen.has(path)) continue
+    seen.add(path)
+    try {
+      const p = parseMinimapDat(await window.ffxi.readDat(ffxiPath, path))
+      if (p) pages.push({ width: p.texture.width, height: p.texture.height, rgba: new Uint8ClampedArray(p.texture.rgba) })
+    } catch { /* a page that won't read is left out */ }
+  }
+  await new Promise(r => setTimeout(r, 30))
+  const sheet = blankParchment(pages)
+  sheetCache = { ffxiPath, sheet }
+  return sheet
+}
+
 /** Fit scales to the viewport; the fixed steps are for reading fine labels. */
 type Zoom = 'fit' | 1 | 2
 
@@ -273,7 +298,7 @@ type Zoom = 'fit' | 1 | 2
 type Drawn =
   | { status: 'idle' }
   | { status: 'drawing'; note?: string }
-  | { status: 'ready'; map: ZoneMap; style: MapStyle; align: Alignment | null; alignNote: string }
+  | { status: 'ready'; map: ZoneMap; style: MapStyle; align: Alignment | null; alignNote: string; sheet?: Parchment | null }
   | { status: 'error'; message: string }
 
 export default function MapViewer({
@@ -385,6 +410,23 @@ export default function MapViewer({
         map = drawZoneMap(col, { style: st, seeds })
         alignNote = `own grid (the game's map didn't fit${all.length > 1 ? ` any of its ${all.length} pages` : ''}: ${Math.round(bestFit * 100)}% at best)`
       }
+      let sheet: Parchment | null = null
+      if (st === 'parchment') {
+        // The game's sheet is square: a map on its own grid is drawn square
+        // too, round its middle, so the sheet isn't stretched.
+        if (!align && map.width !== map.height) {
+          const b = map.bounds, pad = map.pad / map.scale
+          const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2
+          const half = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + pad
+          map = drawZoneMap(col, { style: st, seeds, frame: { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half } })
+        }
+        if (sheetCache?.ffxiPath !== ffxiPath) {
+          setDrawn({ status: 'drawing', note: "Rebuilding the game's blank parchment from your map pages (once a session)…" })
+          await new Promise(r => setTimeout(r, 30))
+          if (token !== drawToken.current) return
+        }
+        sheet = await gameSheet(ffxiPath)
+      }
       if (st === 'textured') {
         // The zone's own ground art from above (lib/mapTexture). Its model is
         // read once a zone, with the companion texture file some zones keep.
@@ -417,7 +459,7 @@ export default function MapViewer({
       }
       if (token !== drawToken.current) return
       if (CENSUS) Object.assign(window, { __mapAlign: { align, map, game, land: game ? gameLandMask(game) : null, col, seeds } })
-      setDrawn({ status: 'ready', map, style: st, align, alignNote })
+      setDrawn({ status: 'ready', map, style: st, align, alignNote, sheet })
     } catch (err) {
       setDrawn({ status: 'error', message: err instanceof Error ? err.message : String(err) })
     }
@@ -485,7 +527,7 @@ export default function MapViewer({
   // The page: the drawn map with its ink fixes, composed again when they change.
   useEffect(() => {
     if (drawn.status !== 'ready' || !zone) { setComposed(null); return }
-    const t = window.setTimeout(() => setComposed(composeMapPage(applyInkEdits(drawn.map, edits), { style: drawn.style, title: zone.name })), 0)
+    const t = window.setTimeout(() => setComposed(composeMapPage(applyInkEdits(drawn.map, edits), { style: drawn.style, title: zone.name, sheet: drawn.sheet })), 0)
     return () => window.clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawn, edits.ink, zone])

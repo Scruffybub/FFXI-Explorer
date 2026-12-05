@@ -648,3 +648,8 @@ function findGrid(ink: Uint8Array, W: number, H: number): GameGrid {
   if (!found) return { x0: 15.5, y0: 15.8, cell: 32.2, found }
   return { x0: fx.start, y0: fy.start, cell: (fx.cell + fy.cell) / 2, found }
 }
+
+/** The game page's own 15 x 15 grid, found from its ink. */
+export function pageGrid(page: { width: number; height: number; rgba: ArrayLike<number> }): GameGrid {
+  return findGrid(gameInk(page), page.width, page.height)
+}
