@@ -112,16 +112,22 @@ const ON_ROSE_MAX = 0.05
 const BAND = 22
 const CELLS = 15
 
-export function alignToGameMap(map: ZoneMap, page: { width: number; height: number; rgba: ArrayLike<number> }): Alignment | null {
+/**
+ * standardOnly searches only near the game's standard scales: about five
+ * times faster, for the many tries of a zone's separate parts (MapViewer;
+ * every right part fit of the map sweep, 2026-12-04, was at one of them).
+ */
+export function alignToGameMap(map: ZoneMap, page: { width: number; height: number; rgba: ArrayLike<number> }, opts: { standardOnly?: boolean } = {}): Alignment | null {
+  const near = opts.standardOnly ? STANDARD_SCALES : undefined
   const W = page.width, H = page.height
   const ink = gameInk(page)
   const grid = findGrid(ink, W, H)
   const land = gameLand(page, grid)
   const drawing = gameDrawing(page)
-  let fit: Fit | null = landFit(map, W, H, land)
+  let fit: Fit | null = landFit(map, W, H, land, near)
   let method: Alignment['method'] = 'land'
   if (!fit || fit.v < LAND_OK) {
-    const out = outlineFit(map, W, H, ink, grid)
+    const out = outlineFit(map, W, H, ink, grid, near)
     // The outline fit when the land one fails: if it scores near it, or clears its own bar.
     if (out && (!fit || out.v > fit.v * 0.6 || out.v >= OUTLINE_OK)) { fit = out; method = 'outline' }
   }
@@ -152,7 +158,7 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
     const inner = grid.cell * CELLS, b = map.bounds
     // The best place at each scale, by the outline score.
     const best = new Map<number, Fit>()
-    for (const sc of ROUND_SCALES) {
+    for (const sc of near ?? ROUND_SCALES) {
       const ox0 = grid.x0 - sc * b.minX - 20, ox1 = grid.x0 + inner - sc * b.maxX + 20
       const oy0 = grid.y0 + sc * b.maxZ - 20, oy1 = grid.y0 + inner + sc * b.minZ + 20
       if (ox1 < ox0 || oy1 < oy0) continue
@@ -234,7 +240,7 @@ function coverage(map: ZoneMap, foot: Uint8Array, W: number, H: number, s: numbe
 }
 
 /** Our walkable ground over the game's painted land, by overlap. */
-function landFit(map: ZoneMap, W: number, H: number, land: Uint8Array): Fit | null {
+function landFit(map: ZoneMap, W: number, H: number, land: Uint8Array, near?: number[]): Fit | null {
   let landArea = 0
   for (let i = 0; i < land.length; i++) landArea += land[i]
   if (landArea < 200) return null
@@ -275,6 +281,7 @@ function landFit(map: ZoneMap, W: number, H: number, land: Uint8Array): Fit | nu
 
   // Start: the scale that makes the areas equal, centroids together.
   const s0 = Math.sqrt(landArea / oursArea)
+  if (near && !near.some(n => Math.abs(s0 / n - 1) < 0.25)) return null
   let best = { s: s0, ox: gx0 - s0 * cx, oy: gy0 + s0 * cz, v: 0 }
   best.v = score(best.s, best.ox, best.oy, 1)
   for (const [ds, dxy, reach, every] of [[0.02, 3, 45, 4], [0.006, 1, 8, 2], [0.002, 0.33, 2, 1]] as const) {
@@ -296,7 +303,7 @@ function landFit(map: ZoneMap, W: number, H: number, land: Uint8Array): Fit | nu
 }
 
 /** Our outline over the game's ink, scored both ways (see the header). */
-function outlineFit(map: ZoneMap, W: number, H: number, ink: Uint8Array, grid: GameGrid): Fit | null {
+function outlineFit(map: ZoneMap, W: number, H: number, ink: Uint8Array, grid: GameGrid, near?: number[]): Fit | null {
   const dGame = distanceMap(ink, W, H, 12)
   const dOurs = distanceMap(map.ink, map.width, map.height, 120)
   // Our outline in world units; the game's ink inside its grid in page pixels.
@@ -342,6 +349,7 @@ function outlineFit(map: ZoneMap, W: number, H: number, ink: Uint8Array, grid: G
   // dungeons; 2026-12-02), so the wide search stays exhaustive.
   const best: Fit[] = []
   for (let s = (0.25 * inner) / span; s <= (1.05 * inner) / span; s *= 1.02) {
+    if (near && !near.some(n => Math.abs(s / n - 1) < 0.06)) continue
     const ox0 = grid.x0 - s * minX - 10, ox1 = grid.x0 + inner - s * maxX + 10
     const oy0 = grid.y0 + s * maxZ - 10, oy1 = grid.y0 + inner + s * minZ + 10
     for (let ox = ox0; ox <= ox1; ox += 4) for (let oy = oy0; oy <= oy1; oy += 4) {
@@ -356,7 +364,8 @@ function outlineFit(map: ZoneMap, W: number, H: number, ink: Uint8Array, grid: G
   let top: Fit = { s: 0, ox: 0, oy: 0, v: -1 }
   for (const b of best) {
     let cur = { ...b, v: score(of, tf, b.s, b.ox, b.oy) }
-    for (const [ds, dxy, reach] of [[0.005, 1, 5], [0.001, 0.25, 1.25]] as const) {
+    // Near standard scales the round-scale search after does the fine work.
+    if (!near) for (const [ds, dxy, reach] of [[0.005, 1, 5], [0.001, 0.25, 1.25]] as const) {
       const start = cur
       for (let s = start.s * (1 - ds * 4); s <= start.s * (1 + ds * 4) + 1e-12; s *= 1 + ds) {
         for (let ox = start.ox - reach; ox <= start.ox + reach + 1e-9; ox += dxy) for (let oy = start.oy - reach; oy <= start.oy + reach + 1e-9; oy += dxy) {

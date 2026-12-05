@@ -3922,7 +3922,7 @@ rather than solved.
       - Checked: Bastok Markets (closed wall and building outlines, fountain
         rings) and East Ronfaure (zone edge, roads as double lines, a few
         small tick marks where grass patches meet the forest floor).
-    - **Scale by coverage, 2026-12-04 (uncommitted).** The jungle pages
+    - **Scale by coverage, 2026-12-04 (87a1c21).** The jungle pages
       (Yhoator, Yuhtunga, Yahse) draw trees, not painted land, so they fit
       by outline, and the outline score kept rising past the right scale:
       Yhoator 0.35 at 0.2 with 96% of our ground on the page's drawing,
@@ -3945,6 +3945,34 @@ rather than solved.
         and down). The tree art is wider than the paths, so neither the
         outline nor coverage pins the place; ranking positions by score x
         coverage too (tried) changed nothing.
+    - **Zones in parts, 2026-12-05 (uncommitted).** Of the 53 zones no page
+      fit (sweep/results7), many are separate pieces of floor that the game
+      draws one page each: the Gates (one page per half), Delkfutt's floors,
+      Bibiki Bay's isle, Horutoto's towers. When no page fits the whole zone,
+      Draw now splits the zone's seeds by the floor island they stand on
+      (mapMaker `seedIslands`, sharing `seedRoots` with `meshReach`), and tries
+      the biggest parts (up to 10, each at least 3% of the floor) alone, page
+      by page, the viewed page first. The first part that fits is drawn alone,
+      framed to its page; the note says to view another page and draw again
+      for another part.
+      - 13 zones gain a fit, all checked by eye (scratchpad sweep/img13):
+        Bibiki Bay, Crawlers' Nest [S], Dho/Moh/Sih/Woh Gates, Middle and
+        Upper Delkfutt's Tower, Outer Horutoto Ruins, Phomiuna Aqueducts,
+        Quicksand Caves, Riverne - Site #A01, Temple of Uggalepih.
+      - One wrong part fit, Den of Rancor (drawn twice too big, at 0.8),
+        is kept out by `PART_ON_DRAWN` = 0.3: it has 0.27 of its ground on
+        the page's drawing, the right ones 0.33 (Temple, whose rooms are
+        hollow outlines) to 1. A thin margin; filled footprints, distance to
+        the drawing and the part's share of the zone (tried) separate it no
+        better.
+      - Speed: each try was ~7 s a page (the outline search over ~70 scales).
+        `alignToGameMap(..., { standardOnly: true })` searches only near 0.2,
+        0.4 and 0.8 and skips the fine refine the round-scale search redoes:
+        ~1.4 s, same results on all 53 zones (every right part fit was at a
+        standard scale). Worst case, a zone where nothing fits: Den of Rancor
+        150 s for Draw (whole zone ~70 s of it, as before). Dho Gates 45 s.
+      - The other floors of a stacked zone still show as faint unreachable
+        hatching inside the part's frame (Delkfutt).
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

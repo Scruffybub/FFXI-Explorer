@@ -141,7 +141,7 @@ const PALETTES: Record<'clean' | 'parchment', { paper: RGB; ink: RGB; high: RGB;
   },
 }
 
-type Seed = [number, number, number]
+export type Seed = [number, number, number]
 export interface Bounds { minX: number; maxX: number; minZ: number; maxZ: number }
 
 /** One trace of an area of the zone at a size: floors, walls and the reachable ground. */
@@ -593,9 +593,20 @@ function leaveOutPlants(col: ParsedCollision, kind: Uint8Array): number {
  * yalm or two wide counts however few pixels it takes on the page.
  */
 function meshReach(col: ParsedCollision, kind: Uint8Array, seeds: Seed[], deepWater = false): Uint8Array {
-  const v = col.vertices, ix = col.indices, T = kind.length
-  const out = new Uint8Array(T)
+  const out = new Uint8Array(kind.length)
   if (!seeds.length || !col.normalY) return out
+  const { roots, rootOf, floor } = seedRoots(col, kind, seeds, deepWater)
+  const set = new Set(roots.filter(r => r >= 0))
+  for (let t = 0; t < kind.length; t++) if (floor(t) && set.has(rootOf(t))) out[t] = 1
+  return out
+}
+
+/**
+ * The floor's islands (triangles joined through shared edges, as meshReach
+ * joins them) and the island each seed stands on (-1: no floor under it).
+ */
+function seedRoots(col: ParsedCollision, kind: Uint8Array, seeds: Seed[], deepWater: boolean) {
+  const v = col.vertices, ix = col.indices, T = kind.length
   const steepLim = TESTF()?.steep ?? STEEP
   const floor = (t: number) => kind[t] === 1 && -col.normalY![t] >= steepLim && (deepWater || col.terrain[t] !== DEEP_WATER)
   const q = 0.05
@@ -644,17 +655,43 @@ function meshReach(col: ParsedCollision, kind: Uint8Array, seeds: Seed[], deepWa
     if (l1 < -0.01 || l2 < -0.01 || l3 < -0.01) return null
     return l1 * v[a + 1] + l2 * v[b + 1] + l3 * v[c + 1]
   }
-  const roots = new Set<number>()
-  for (const [sx, sy, sz] of seeds) {
+  const roots = seeds.map(([sx, sy, sz]) => {
     let best = -1, bd = 6
     for (const t of grid.get(Math.floor(sx / G) + ',' + Math.floor(sz / G)) ?? []) {
       const y = heightIn(t, sx, sz)
       if (y !== null && Math.abs(y - sy) < bd) { bd = Math.abs(y - sy); best = t }
     }
-    if (best >= 0) roots.add(find(best))
+    return best >= 0 ? find(best) : -1
+  })
+  return { roots, rootOf: find, floor }
+}
+
+/**
+ * The seeds grouped by the floor island they stand on, biggest island
+ * (floor area, square units) first. A dungeon whose parts join only by zone
+ * lines, doors or lifts has one island per part, and the game gives each part
+ * its own page (the map sweep, 2026-12-04).
+ */
+export function seedIslands(col: ParsedCollision, seeds: Seed[], deepWater = false): { seeds: Seed[]; area: number }[] {
+  if (!seeds.length || !col.normalY) return []
+  const v = col.vertices, ix = col.indices, T = ix.length / 3
+  const kind = new Uint8Array(T)
+  for (let t = 0; t < T; t++) {
+    const ny = col.normalY[t]
+    kind[t] = ny < -FLOOR ? 1 : Math.abs(ny) <= WALL ? 2 : ny < 0 ? 3 : 0
   }
-  for (let t = 0; t < T; t++) if (floor(t) && roots.has(find(t))) out[t] = 1
-  return out
+  leaveOutPlants(col, kind)
+  const { roots, rootOf, floor } = seedRoots(col, kind, seeds, deepWater)
+  const groups = new Map<number, { seeds: Seed[]; area: number }>()
+  roots.forEach((r, k) => { if (r < 0) return; let g = groups.get(r); if (!g) { g = { seeds: [], area: 0 }; groups.set(r, g) } g.seeds.push(seeds[k]) })
+  for (let t = 0; t < T; t++) {
+    if (!floor(t)) continue
+    const g = groups.get(rootOf(t))
+    if (!g) continue
+    const a = ix[t * 3] * 3, b = ix[t * 3 + 1] * 3, c = ix[t * 3 + 2] * 3
+    g.area += Math.abs((v[b] - v[a]) * (v[c + 2] - v[a + 2]) - (v[b + 2] - v[a + 2]) * (v[c] - v[a])) / 2
+  }
+  return [...groups.values()].sort((p, q) => q.area - p.area)
 }
 
 function grow(b: Bounds, x: number, z: number) {

@@ -3,7 +3,7 @@ import { parseMinimapDat, parseTexturesFromDat, parseZoneCollision, parseZoneFil
 import { renderZoneTopDown, texturedGround } from '../lib/mapTexture'
 import { mergeRooms, roomFileIds } from '../lib/zoneRooms'
 import { fileIdPath } from '../lib/fileTable'
-import { drawZoneMap, type MapStyle, type ZoneMap } from '../lib/mapMaker'
+import { drawZoneMap, seedIslands, type MapStyle, type Seed, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { alignToGameMap, gameFootprint, gameLandMask, toGamePage, type Alignment } from '../lib/mapAlign'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
@@ -95,12 +95,48 @@ const ROUTE_MAP_ZONES = new Set([1, 3, 46, 47, 58, 59, 220, 221, 223, 224, 225, 
 
 const CENSUS = new URLSearchParams(window.location.search).has('census')
 
+/** The parts of a zone tried alone when no page fits it whole: the biggest few,
+ * each at least this share of the zone's floor. */
+const PART_MIN_AREA = 0.03
+const PART_MAX = 10
+/** A part's fit must also lie partly on the page's drawn shapes. The map
+ * sweep (2026-12-04): the one wrong part fit (Den of Rancor, drawn twice too
+ * big) had 0.27 of it there; the right ones 0.33 (Temple of Uggalepih, whose
+ * rooms are drawn as hollow outlines) to 1. A thin margin. */
+const PART_ON_DRAWN = 0.3
+
 /**
  * The map sweep (census only, 2026-12-02): one zone drawn and lined up with
  * each of its game pages, without the UI, and the numbers that say whether it
  * worked. With thumb, a picture of the chosen page with our walkable ground
  * laid over it (red), for looking at the doubtful ones.
  */
+/** Census: a game page with a drawn map's walkable ground laid over it (red). */
+function overlay(map: ZoneMap, page: { width: number; height: number; rgba: Uint8ClampedArray }, a: Alignment, foot: Uint8Array, seeds: [number, number, number][]) {
+  const W = page.width, H = page.height
+  const at = (x: number, z: number) => {
+    const px = Math.floor(map.pad + (x - map.bounds.minX) * map.scale), py = Math.floor(map.pad + (map.bounds.maxZ - z) * map.scale)
+    return px < 0 || py < 0 || px >= map.width || py >= map.height ? -1 : py * map.width + px
+  }
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H
+  const g = cv.getContext('2d')!
+  const img = g.createImageData(W, H)
+  for (let gy = 0; gy < H; gy++) for (let gx = 0; gx < W; gx++) {
+    const o = (gy * W + gx) * 4
+    const x = (gx + 0.5 - a.ox) / a.s, z = (a.oy - gy - 0.5) / a.s
+    const i = at(x, z)
+    const r = page.rgba[o], gg = page.rgba[o + 1], b = page.rgba[o + 2]
+    if (i >= 0 && map.reach[i]) { img.data[o] = r * 0.45 + 140; img.data[o + 1] = gg * 0.45; img.data[o + 2] = b * 0.45 }
+    else if (foot[gy * W + gx]) { img.data[o] = r * 0.7; img.data[o + 1] = gg * 0.8; img.data[o + 2] = b * 0.7 + 70 }
+    else { img.data[o] = r; img.data[o + 1] = gg; img.data[o + 2] = b }
+    img.data[o + 3] = 255
+  }
+  g.putImageData(img, 0, 0)
+  g.fillStyle = '#0c0'
+  for (const [x, , z] of seeds) { const [px, py] = toGamePage(a, x, z); g.fillRect(px - 1, py - 1, 2, 2) }
+  return cv.toDataURL('image/png')
+}
+
 async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [string, string][] = []) {
   const zone = ZONES.find(z => z.id === zoneId)
   if (!zone) return { id: zoneId, status: 'nozone' }
@@ -152,6 +188,27 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
     }
     return { page: p.name, pageNo: p.pageNo, ok: a?.ok ?? false, fit: a ? +a.fit.toFixed(3) : 0, method: a?.method ?? null, s: a ? +a.s.toFixed(4) : 0, snapped: a?.snapped ?? false, onDrawn: a ? +a.onDrawn.toFixed(2) : 0, onRose: a ? +a.onRose.toFixed(2) : 0, gridFound: a?.grid.found ?? false, seedsInPage: inPage, seedsOnLand: onLand, seedsInFoot: inFoot, a, foot }
   })
+  // When no page fits the whole zone, each big floor island on its own against
+  // each page (what Draw does then, with PART_ON_DRAWN on top of ok).
+  let islands: { seeds: number; area: number; image?: string; fits: { page: string; ok: boolean; fit: number; s: number; onDrawn: number; onRose: number }[] }[] | undefined
+  if (!fits.some(f => f.ok) && pages.length) {
+    const groups = seedIslands(col, seeds, true)
+    const total = groups.reduce((s, g) => s + g.area, 0)
+    islands = []
+    for (const g of groups.slice(0, 10)) {
+      if (g.area < total * 0.03 || groups.length < 2) break
+      let m: ZoneMap
+      try { m = drawZoneMap(col, { style: 'clean', seeds: g.seeds, deepWater: true }) } catch { continue }
+      const tries = pages.slice(0, 24).map(p => ({ p, a: alignToGameMap(m, p, { standardOnly: true }) }))
+      const okBest = tries.filter(t => t.a?.ok).sort((x, y) => y.a!.fit - x.a!.fit)[0]
+      islands.push({
+        seeds: g.seeds.length, area: Math.round(g.area),
+        fits: tries.map(({ p, a }) => ({ page: p.name, ok: a?.ok ?? false, fit: a ? +a.fit.toFixed(3) : 0, s: a ? +a.s.toFixed(3) : 0, onDrawn: a ? +a.onDrawn.toFixed(2) : 0, onRose: a ? +a.onRose.toFixed(2) : 0 })),
+        image: thumb && okBest ? overlay(m, okBest.p, okBest.a!, gameFootprint(okBest.p), g.seeds) : undefined,
+      })
+      await new Promise(r => setTimeout(r, 0))
+    }
+  }
   const usedFit = used ? fits.find(f => f.page === used.name) ?? null : null
   // Grid squares of named NPCs against the ones a wiki gives ([name, "G-8"]).
   let npcCheck: { name: string; wiki: string; ours: string | null; off: number | null }[] | undefined
@@ -176,26 +233,7 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
   // The picture shows the page that fits best (page 1 when none has a fit).
   const shownFit = fits.filter(f => f.a).reduce<typeof fits[number] | null>((p, q) => (!p || q.fit > p.fit ? q : p), null)
   const shown = shownFit ? pages.find(p => p.name === shownFit.page) ?? null : null
-  if (thumb && shown && shownFit?.a) {
-    const a = shownFit.a, W = shown.width, H = shown.height
-    const cv = document.createElement('canvas'); cv.width = W; cv.height = H
-    const g = cv.getContext('2d')!
-    const img = g.createImageData(W, H)
-    for (let gy = 0; gy < H; gy++) for (let gx = 0; gx < W; gx++) {
-      const o = (gy * W + gx) * 4
-      const x = (gx + 0.5 - a.ox) / a.s, z = (a.oy - gy - 0.5) / a.s
-      const i = at(x, z)
-      const r = shown.rgba[o], gg = shown.rgba[o + 1], b = shown.rgba[o + 2]
-      if (i >= 0 && map.reach[i]) { img.data[o] = r * 0.45 + 140; img.data[o + 1] = gg * 0.45; img.data[o + 2] = b * 0.45 }
-      else if (shownFit.foot[gy * W + gx]) { img.data[o] = r * 0.7; img.data[o + 1] = gg * 0.8; img.data[o + 2] = b * 0.7 + 70 }
-      else { img.data[o] = r; img.data[o + 1] = gg; img.data[o + 2] = b }
-      img.data[o + 3] = 255
-    }
-    g.putImageData(img, 0, 0)
-    g.fillStyle = '#0c0'
-    for (const [x, , z] of seeds) { const [px, py] = toGamePage(a, x, z); g.fillRect(px - 1, py - 1, 2, 2) }
-    image = cv.toDataURL('image/png')
-  }
+  if (thumb && shown && shownFit?.a) image = overlay(map, shown, shownFit.a, shownFit.foot, seeds)
   return {
     id: zone.id, name: zone.name, status: 'ok', ms: Math.round(performance.now() - t0), drawMs: Math.round(tDraw),
     triangles: map.triangles, floors: map.floors, plants: map.plants, size: [map.width, map.height], scale: +map.scale.toFixed(3),
@@ -204,7 +242,7 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
     used: usedFit ? { ...usedFit, a: undefined, foot: undefined } : null,
     best: fits.length ? (({ a: _a, foot: _f, ...f }) => f)(fits.reduce((p, q) => (q.fit > p.fit ? q : p))) : null,
     fits: fits.map(({ a: _a, foot: _f, ...f }) => f),
-    image, npcCheck,
+    image, npcCheck, islands,
   }
 }
 /** Census: a zone drawn as the page is (deep water left out unless it's the floor). */
@@ -307,11 +345,33 @@ export default function MapViewer({
         // The viewed page fitting is enough: it's the one asked for.
         if (i === viewed && align) break
       }
+      // No page fits the whole zone: a zone whose parts don't join (the Gates,
+      // Delkfutt's floors, Bibiki Bay's isle) has each part on a page of its
+      // own, so each big part is tried alone, the viewed page first (the map
+      // sweep, 2026-12-04: 13 more zones fit this way).
+      let part: Seed[] | null = null
+      if (!align && all.length) {
+        const groups = seedIslands(col, seeds, true)
+        const total = groups.reduce((s, g) => s + g.area, 0)
+        const parts = groups.length < 2 ? [] : groups.filter(g => g.area >= total * PART_MIN_AREA).slice(0, PART_MAX)
+        const drawnParts: (ZoneMap | null)[] = parts.map(() => null)
+        let tries = 0
+        search: for (const i of order) for (let k = 0; k < parts.length; k++) {
+          setDrawn({ status: 'drawing', note: `No page fits the whole zone; trying its ${parts.length} separate parts one at a time (${++tries} of ${parts.length * order.length})…` })
+          await new Promise(r => setTimeout(r, 30))
+          if (token !== drawToken.current) return
+          const m = drawnParts[k] ??= drawZoneMap(col, { style: st, seeds: parts[k].seeds, deepWater: true })
+          const a = alignToGameMap(m, all[i], { standardOnly: true })
+          if (a && a.ok && a.onDrawn >= PART_ON_DRAWN) { align = a; game = all[i]; gameIndex = i; part = parts[k].seeds; break search }
+        }
+      }
       if (CENSUS) Object.assign(window, { __mapAlignRaw: align })
       if (align && game) {
-        map = drawZoneMap(col, { style: st, seeds, frame: align.frame })
+        map = drawZoneMap(col, { style: st, seeds: part ?? seeds, frame: align.frame })
         const which = all.length > 1 ? ` page ${pageLabel(game, gameIndex)}` : ''
-        alignNote = `grid matches the game's map${which} (${align.method === 'land' ? 'land' : 'outlines'}, ${Math.round(align.fit * 100)}% fit)`
+        alignNote = part
+          ? `grid matches the game's map${which} for the part of the zone it shows (${Math.round(align.fit * 100)}% fit); for another part, view its page and draw again`
+          : `grid matches the game's map${which} (${align.method === 'land' ? 'land' : 'outlines'}, ${Math.round(align.fit * 100)}% fit)`
         if (gameIndex !== viewed) setPage(gameIndex)
       } else if (all.length) {
         map = drawZoneMap(col, { style: st, seeds })
