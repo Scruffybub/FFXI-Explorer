@@ -977,3 +977,35 @@ export function blockList(buffer: ArrayBuffer): string[] {
 export function blockBytes(buffer: ArrayBuffer, type: number): { name: string; bytes: number[] }[] {
   return parseBlockChain(new DatReader(buffer)).filter(b => b.type === type).map(b => ({ name: String(b.name).replace(/\0/g, '').trim(), bytes: Array.from(new Uint8Array(buffer, b.dataOffset, b.dataLength)) }))
 }
+
+/** A zone line: its id, the id of the line it leads to (in the other zone's file), and where it stands (DAT x, y, z). */
+export interface ZoneLine { id: string; to: string; x: number; y: number; z: number }
+
+/**
+ * The zone's exits (2026-12-05). Blocks of type 0x36 whose data reads "RID"
+ * at +8 hold regions: a count at +0x38, then 0x40-byte records from +0x40,
+ * each a position (+8, +12, +16), a rotation (+0x18), a box size
+ * (+0x20..+0x28) and a 4-character id (+0x2C). Zone lines' ids start with
+ * "z" and come in pairs, a small box and a bigger one; the bigger carries
+ * at +0x30 the id of the line it leads to, which stands in the other zone's
+ * own file (Yhoator's z3g0 -> z3f5, Yuhtunga's). Only those are returned.
+ * Other ids: "_" doors, "f" (big boxes by water: fishing), "e", "m", "@".
+ */
+export function parseZoneLines(buffer: ArrayBuffer): ZoneLine[] {
+  const out: ZoneLine[] = []
+  const id4 = (u: Uint8Array, at: number) => { let s = ''; for (let k = 0; k < 4; k++) { const c = u[at + k]; if (c > 0x20 && c < 0x7f) s += String.fromCharCode(c) } return s }
+  for (const b of parseBlockChain(new DatReader(buffer)).filter(q => q.type === 0x36)) {
+    if (b.dataLength < 0x40) continue
+    const u = new Uint8Array(buffer, b.dataOffset, b.dataLength), v = new DataView(buffer, b.dataOffset, b.dataLength)
+    if (u[8] !== 0x52 || u[9] !== 0x49 || u[10] !== 0x44) continue
+    const n = v.getUint32(0x38, true)
+    for (let i = 0; i < n; i++) {
+      const o = 0x40 + i * 0x40
+      if (o + 0x40 > u.length) break
+      const id = id4(u, o + 0x2c), to = id4(u, o + 0x30)
+      if (id[0] !== 'z' || to.length !== 4) continue
+      out.push({ id, to, x: v.getFloat32(o + 8, true), y: v.getFloat32(o + 12, true), z: v.getFloat32(o + 16, true) })
+    }
+  }
+  return out
+}

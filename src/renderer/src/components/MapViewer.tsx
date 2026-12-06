@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { blockBytes, blockList, parseMinimapDat, parseTexturesFromDat, parseZoneCollision, parseZoneFile, type ParsedCollision, type ParsedZone } from '../lib/ffxi-dat'
+import { blockBytes, blockList, parseMinimapDat, parseZoneLines, type ZoneLine, parseTexturesFromDat, parseZoneCollision, parseZoneFile, type ParsedCollision, type ParsedZone } from '../lib/ffxi-dat'
 import { renderZoneTopDown, texturedGround } from '../lib/mapTexture'
 import { mergeRooms, roomFileIds } from '../lib/zoneRooms'
 import { fileIdPath } from '../lib/fileTable'
@@ -10,11 +10,18 @@ import { alignToGameMap, gameFootprint, gameLandMask, outpostDots, snapToOutpost
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
 import { npcNames, npcStations } from '../lib/npcStations'
+import { exitsOnMap, zoneExits, type ZoneExit } from '../lib/zoneExits'
 import { mobSpawns } from '../lib/mobSpawns'
 
-/** Places known to be walkable, for the map maker's reachable ground: NPC posts and monster spawn areas (raw DAT x, y, z). */
-function walkableSeeds(zoneId: number): [number, number, number][] {
+/**
+ * Places known to be walkable, for the map maker's reachable ground: NPC
+ * posts, monster spawn areas and the zone's own exits (raw DAT x, y, z).
+ * Exits reach the quiet paths no one stands on (Yhoator's way to Den of
+ * Rancor, 2026-12-05).
+ */
+function walkableSeeds(zoneId: number, lines: { x: number; y: number; z: number }[] = []): [number, number, number][] {
   const out: [number, number, number][] = []
+  for (const l of lines) out.push([l.x, l.y, l.z])
   for (const s of npcStations(zoneId)) out.push([s[1], s[2], s[3]])
   const mobs = mobSpawns(zoneId)
   for (const r of mobs.r) for (let i = 0; i + 2 < r.length; i += 3) out.push([r[i], r[i + 1], r[i + 2]])
@@ -156,9 +163,14 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
   if (!zone) return { id: zoneId, status: 'nozone' }
   const t0 = performance.now()
   let col: ParsedCollision | null = null
-  try { col = parseZoneCollision(await window.ffxi.readDat(ffxiPath, zone.modelPath)) } catch (e) { return { id: zoneId, name: zone.name, status: 'readerror', error: String(e) } }
+  let lines: ZoneLine[] = []
+  try {
+    const buf = await window.ffxi.readDat(ffxiPath, zone.modelPath)
+    col = parseZoneCollision(buf)
+    try { lines = parseZoneLines(buf) } catch { /* no exits */ }
+  } catch (e) { return { id: zoneId, name: zone.name, status: 'readerror', error: String(e) } }
   if (!col) return { id: zoneId, name: zone.name, status: 'nocol' }
-  const seeds = walkableSeeds(zone.id)
+  const seeds = walkableSeeds(zone.id, lines)
   let map: ZoneMap
   try { map = drawZoneMap(col, { style: 'clean', seeds, deepWater: true }) } catch (e) { return { id: zoneId, name: zone.name, status: 'drawerror', error: String(e) } }
   const tDraw = performance.now() - t0
@@ -333,6 +345,7 @@ async function outpostFit(ffxiPath: string, zoneId: number, a: Alignment, page: 
   return snap ?? { align: a, shift: null }
 }
 const fitCache = new Map<string, FitFound>()
+const NO_EXITS: ZoneExit[] = []
 
 /** Fit scales to the viewport; the fixed steps are for reading fine labels. */
 type Zoom = 'fit' | 1 | 2
@@ -341,7 +354,7 @@ type Zoom = 'fit' | 1 | 2
 type Drawn =
   | { status: 'idle' }
   | { status: 'drawing'; note?: string }
-  | { status: 'ready'; map: ZoneMap; style: MapStyle; align: Alignment | null; alignNote: string; sheet?: Parchment | null }
+  | { status: 'ready'; map: ZoneMap; style: MapStyle; align: Alignment | null; alignNote: string; sheet?: Parchment | null; exits: ZoneExit[] }
   | { status: 'error'; message: string }
 
 export default function MapViewer({
@@ -365,8 +378,9 @@ export default function MapViewer({
   const [drawn, setDrawn] = useState<Drawn>({ status: 'idle' })
   const [showDrawn, setShowDrawn] = useState(false)
   const [style, setStyle] = useState<MapStyle>('clean')
+  const [showExits, setShowExits] = useState(true)
   // The zone's collision, read once a zone: restyling redraws from it.
-  const collision = useRef<{ zoneId: number; col: ParsedCollision | null } | null>(null)
+  const collision = useRef<{ zoneId: number; col: ParsedCollision | null; lines: ZoneLine[]; exits: ZoneExit[] } | null>(null)
   // The zone's visible model, read once a zone for the textured style.
   const model = useRef<{ zoneId: number; zone: ParsedZone } | null>(null)
   // Bumped by each draw and zone change: a draw still trying pages stops when it's stale.
@@ -413,15 +427,19 @@ export default function MapViewer({
     setShowDrawn(true)
     setDrawn({ status: 'drawing' })
     try {
-      let col = collision.current?.zoneId === zone.id ? collision.current.col : undefined
-      if (col === undefined) {
-        col = parseZoneCollision(await window.ffxi.readDat(ffxiPath, zone.modelPath))
-        collision.current = { zoneId: zone.id, col }
+      let cached = collision.current?.zoneId === zone.id ? collision.current : undefined
+      if (!cached) {
+        const buf = await window.ffxi.readDat(ffxiPath, zone.modelPath)
+        let lines: ZoneLine[] = []
+        try { lines = parseZoneLines(buf) } catch { /* a map without exits still draws */ }
+        cached = { zoneId: zone.id, col: parseZoneCollision(buf), lines, exits: zoneExits(zone.id, lines) }
+        collision.current = cached
       }
+      const col = cached.col
       if (!col) throw new Error('This zone has no collision data to draw from.')
       // Let the "Drawing" state paint before the work blocks the thread.
       await new Promise(r => setTimeout(r, 30))
-      const seeds = walkableSeeds(zone.id)
+      const seeds = walkableSeeds(zone.id, cached.lines)
       const route = ROUTE_MAP_ZONES.has(zone.id)
       const all = load.status === 'ready' && !route ? load.pages : []
       // The draw the fit is found from counts deep water as ground (the
@@ -550,7 +568,7 @@ export default function MapViewer({
       }
       if (token !== drawToken.current) return
       if (CENSUS) Object.assign(window, { __mapAlign: { align, map, game, land: game ? gameLandMask(game) : null, col, seeds } })
-      setDrawn({ status: 'ready', map, style: st, align, alignNote, sheet })
+      setDrawn({ status: 'ready', map, style: st, align, alignNote, sheet, exits: exitsOnMap(map, cached.exits) })
     } catch (err) {
       setDrawn({ status: 'error', message: err instanceof Error ? err.message : String(err) })
     }
@@ -676,7 +694,7 @@ export default function MapViewer({
       out.height = canvas.height
       const ctx = out.getContext('2d')!
       ctx.drawImage(canvas, 0, 0)
-      drawEditOverlay(ctx, frame, edits, drawn.style, Math.max(canvas.width, canvas.height))
+      drawEditOverlay(ctx, frame, edits, drawn.style, Math.max(canvas.width, canvas.height), {}, showExits ? drawn.exits : NO_EXITS)
     }
     await window.ffxi.saveScreenshot(out.toDataURL('image/png'), safe)
   }
@@ -795,6 +813,11 @@ export default function MapViewer({
             <button className={showDrawn && style === 'textured' ? 'active' : ''} onClick={() => draw('textured')}>Draw: textured</button>
             <button className={showDrawn && style === 'outline' ? 'active' : ''} onClick={() => draw('outline')}>Draw: outline</button>
           </span>
+          {showDrawn && drawn.status === 'ready' && (
+            <button className={showExits ? 'active' : ''} onClick={() => setShowExits(v => !v)} title="Show the zone's exits, each named for the zone it leads to (from the zone file's own zone lines).">
+              Exits{drawn.exits.length ? ` (${drawn.exits.length})` : ''}
+            </button>
+          )}
           <button className="map-save" onClick={savePng}>Save PNG</button>
         </div>
       )}
@@ -816,7 +839,7 @@ export default function MapViewer({
       <div className={`map-canvas-wrap ${zoom === 'fit' ? 'fit' : 'scroll'}`}>
         {frame && drawn.status === 'ready' && (
           <MapEditOverlay
-            base={canvasEl} frame={frame} edits={edits} update={update} style={drawn.style}
+            base={canvasEl} frame={frame} edits={edits} update={update} style={drawn.style} exits={showExits ? drawn.exits : NO_EXITS}
             tool={tool} kind={kind} selected={selected} setSelected={setSelected}
           />
         )}

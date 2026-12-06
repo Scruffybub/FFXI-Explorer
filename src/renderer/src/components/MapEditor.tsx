@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MapStyle } from '../lib/mapMaker'
+import type { ZoneExit } from '../lib/zoneExits'
 import {
   drawEditOverlay, emptyEdits, hitTest, MARKER_KINDS, newId, parseEdits, toPage, toWorld,
   type EditDraft, type MapEdits, type MarkerKind, type PageFrame,
 } from '../lib/mapEdits'
+
+const NO_EXITS: ZoneExit[] = []
 
 /**
  * The map maker's edit layer (stage 3, lib/mapEdits): tools for labels,
@@ -111,7 +114,7 @@ export function MapEditToolbar({ tool, setTool, kind, setKind, selected, onDelet
  * The overlay canvas, laid exactly over the map canvas, in page pixels. It
  * draws the edits and takes the mouse for the current tool.
  */
-export function MapEditOverlay({ base, frame, edits, update, style, tool, kind, selected, setSelected }: {
+export function MapEditOverlay({ base, frame, edits, update, style, tool, kind, selected, setSelected, exits = NO_EXITS }: {
   base: HTMLCanvasElement | null
   frame: PageFrame
   edits: MapEdits
@@ -120,6 +123,8 @@ export function MapEditOverlay({ base, frame, edits, update, style, tool, kind, 
   tool: EditTool
   kind: MarkerKind
   selected: string | null
+  /** The zone's own exits, drawn under the edits (not editable). */
+  exits?: ZoneExit[]
   setSelected: (id: string | null) => void
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null)
@@ -151,8 +156,8 @@ export function MapEditOverlay({ base, frame, edits, update, style, tool, kind, 
     c.height = H
     const ctx = c.getContext('2d')!
     ctx.clearRect(0, 0, W, H)
-    drawEditOverlay(ctx, frame, edits, style, s, { ...draft, selected })
-  }, [frame, edits, style, draft, selected, W, H, s])
+    drawEditOverlay(ctx, frame, edits, style, s, { ...draft, selected }, exits)
+  }, [frame, edits, style, draft, selected, W, H, s, exits])
 
   // Leaving a tool drops what was half done.
   useEffect(() => { setDraft({}); setInput(null) }, [tool])

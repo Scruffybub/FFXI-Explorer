@@ -4092,7 +4092,41 @@ rather than solved.
         areas. The page's exit arrows are drawn loosely (Yahse's three are
         spaced the wrong way round), so they don't place a map, but exits
         could be drawn on ours. Census: `window.__blocks`,
-        `window.__blockBytes(root, path, type)`.
+        `window.__blockBytes(root, path, type)`. Drawn since: next entry.
+    - **Exits on drawn maps, 2026-12-05 (uncommitted).** Every drawn map
+      marks the zone's exits with the edit layer's exit mark (the arch) and
+      the name of the zone each leads to; "Exits (n)" beside Save PNG turns
+      them off. They draw on the overlay and into Save PNG but aren't edits:
+      not saved, not selectable.
+      - `parseZoneLines` (ffxi-dat/ZoneFile) reads the RID blocks: lines with
+        a "z" id and a destination id. 198 zones have them, 845 lines with a
+        destination.
+      - Where each leads: the destination id stands in the other zone's
+        file, so `scripts/build-zone-lines.cjs` (with a census app on 9335)
+        reads every zone file once and writes resources/zone-lines.json,
+        `{ lines: { "<destination id>": zoneId } }`: 841 ids, 1 not found
+        (zone 267's z7f2 -> z7t1). Only ids and zone numbers; positions are
+        read from the player's install at draw time.
+      - Lines back into the same zone are left out (61: the towns'
+        residential doors, zmr*/zms*, each town with its own letters).
+      - `lib/zoneExits`: `zoneExits` names them; `exitsOnMap` keeps those
+        with floor at about their height within 15 units (`map.heights`),
+        so a part or a level drawn alone shows only its own. One name per
+        group of exits to the same zone within 300 units of each other, on
+        its easternmost exit so the name reads clear of the rest.
+      - **Exits are also seeds** for the reachable ground (`walkableSeeds`
+        takes the zone lines): quiet paths no NPC or monster stands on now
+        draw. Yhoator 76% -> 78% reachable, its trails to Den of Rancor and
+        the south-west Yuhtunga exit appear; Bastok Markets 23% -> 26%. NPC
+        check (22 zones): 189 in the wiki's square, 190 before (one Upper
+        Jeuno NPC over a line).
+      - Checked by eye: Yhoator (12 exits; Cauldron, Temple, Den of Rancor,
+        Yuhtunga), Bastok Markets (Port Bastok, Metalworks, South Gustaberg,
+        Mines), Dho Gates page 1 (Cirdas Caverns, Foret de Hennetiel x2,
+        Marjami Ravine).
+      - Not done: arrows pointing the way out (the record has a rotation at
+        +0x18, unused), names that dodge each other, the outline style's
+        exit marks are green like the others.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

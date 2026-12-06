@@ -144,7 +144,7 @@ export interface EditDraft { route?: [number, number][]; ink?: { mode: 'draw' | 
  * Draws labels, routes and markers over a composed page (2D context in page
  * pixels). `s` is the page's longer side, which sizes everything.
  */
-export function drawEditOverlay(ctx: CanvasRenderingContext2D, f: PageFrame, edits: MapEdits, style: MapStyle, s: number, draft: EditDraft = {}) {
+export function drawEditOverlay(ctx: CanvasRenderingContext2D, f: PageFrame, edits: MapEdits, style: MapStyle, s: number, draft: EditDraft = {}, exits: { x: number; z: number; name: string; label: boolean }[] = []) {
   const parch = style === 'parchment'
   const ink = parch ? 'rgb(86,52,26)' : 'rgb(40,40,48)'
   const halo = parch ? 'rgba(236,222,180,0.9)' : 'rgba(252,251,248,0.9)'
@@ -195,8 +195,16 @@ export function drawEditOverlay(ctx: CanvasRenderingContext2D, f: PageFrame, edi
     ctx.restore()
   }
 
-  // Markers, with their notes beside them.
+  // The zone's own exits (lib/zoneExits): the exit mark, and the zone it
+  // leads to beside one of each group. Under the player's own markers.
   const mr = s * 0.011
+  for (const e of exits) {
+    const [x, y] = toPage(f, e.x, e.z)
+    markerGlyph(ctx, 'exit', x, y, mr * 0.85, parch)
+    if (e.label) text(ctx, e.name, x + mr * 1.4, y, s * 0.012, ink, halo, 'left', parch, false)
+  }
+
+  // Markers, with their notes beside them.
   for (const m of edits.markers) {
     const [x, y] = toPage(f, m.x, m.z)
     markerGlyph(ctx, m.kind, x, y, mr, parch)
