@@ -4168,7 +4168,7 @@ rather than solved.
       illustration with no paths, so the outline scored 0.27 at the field
       scale 0.2, yet its guard stood 1.3 px from the dot. Overlaid on the
       page, the map sits in the cape's land with the guard on "Outpost".
-    - **Draw fits on several cores, 2026-12-06 (uncommitted).** The page
+    - **Draw fits on several cores, 2026-12-06 (c7ee2fe).** The page
       and part tries (alignToGameMap) run in up to 8 workers
       (`lib/fitPool.ts`, `lib/fitWorker.ts`, Vite `?worker&inline`); the
       answers are picked in the one-core order: every page at once, the
