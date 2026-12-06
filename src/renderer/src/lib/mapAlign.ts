@@ -122,14 +122,11 @@ const CELLS = 15
 export function alignToGameMap(map: ZoneMap, page: { width: number; height: number; rgba: ArrayLike<number> }, opts: { standardOnly?: boolean } = {}): Alignment | null {
   const near = opts.standardOnly ? STANDARD_SCALES : undefined
   const W = page.width, H = page.height
-  const ink = gameInk(page)
-  const grid = findGrid(ink, W, H)
-  const land = gameLand(page, grid)
-  const drawing = gameDrawing(page)
+  const { ink, grid, land, drawing, dGame } = readPage(page)
   let fit: Fit | null = landFit(map, W, H, land, near)
   let method: Alignment['method'] = 'land'
   if (!fit || fit.v < LAND_OK) {
-    const out = outlineFit(map, W, H, ink, grid, near)
+    const out = outlineFit(map, W, H, ink, dGame, grid, near)
     // The outline fit when the land one fails: if it scores near it, or clears its own bar.
     if (out && (!fit || out.v > fit.v * 0.6 || out.v >= OUTLINE_OK)) { fit = out; method = 'outline' }
   }
@@ -241,6 +238,24 @@ function coverage(map: ZoneMap, foot: Uint8Array, W: number, H: number, s: numbe
   return all ? on / all : 0
 }
 
+type PageIn = { width: number; height: number; rgba: ArrayLike<number> }
+interface PageReading { ink: Uint8Array; grid: GameGrid; land: Uint8Array; drawing: { foot: Uint8Array; compass: Uint8Array }; dGame: Float32Array }
+const readings = new WeakMap<PageIn, PageReading>()
+/**
+ * What alignToGameMap reads off a page, kept with the page: Draw tries a
+ * zone's every part on every page (Middle Delkfutt's Tower: 13 parts, 6
+ * pages), and the reading doesn't change.
+ */
+function readPage(page: PageIn): PageReading {
+  let r = readings.get(page)
+  if (!r) {
+    const ink = gameInk(page), grid = findGrid(ink, page.width, page.height)
+    r = { ink, grid, land: gameLand(page, grid), drawing: gameDrawing(page), dGame: distanceMap(ink, page.width, page.height, 12) }
+    readings.set(page, r)
+  }
+  return r
+}
+
 /** Our walkable ground over the game's painted land, by overlap. */
 function landFit(map: ZoneMap, W: number, H: number, land: Uint8Array, near?: number[]): Fit | null {
   let landArea = 0
@@ -305,8 +320,7 @@ function landFit(map: ZoneMap, W: number, H: number, land: Uint8Array, near?: nu
 }
 
 /** Our outline over the game's ink, scored both ways (see the header). */
-function outlineFit(map: ZoneMap, W: number, H: number, ink: Uint8Array, grid: GameGrid, near?: number[]): Fit | null {
-  const dGame = distanceMap(ink, W, H, 12)
+function outlineFit(map: ZoneMap, W: number, H: number, ink: Uint8Array, dGame: Float32Array, grid: GameGrid, near?: number[]): Fit | null {
   const dOurs = distanceMap(map.ink, map.width, map.height, 120)
   // Our outline in world units; the game's ink inside its grid in page pixels.
   const ours: number[] = []
@@ -349,9 +363,14 @@ function outlineFit(map: ZoneMap, W: number, H: number, ink: Uint8Array, grid: G
   // with a looser tolerance first) halved the time but lost fits by a few
   // points on the full sweep (Batallia Downs [S], Misareaux Coast, two
   // dungeons; 2026-12-02), so the wide search stays exhaustive.
+  // Held to a few scales (near), only those: alignToGameMap's round-scale
+  // search goes over them again finely (2026-12-06: the near band of 2%
+  // steps, about 18 scales, made a failing Draw take minutes).
+  const scales: number[] = []
+  if (near) { for (const n of near) if (n >= (0.25 * inner) / span / 1.06 && n <= (1.05 * inner) / span * 1.06) scales.push(n) }
+  else for (let s = (0.25 * inner) / span; s <= (1.05 * inner) / span; s *= 1.02) scales.push(s)
   const best: Fit[] = []
-  for (let s = (0.25 * inner) / span; s <= (1.05 * inner) / span; s *= 1.02) {
-    if (near && !near.some(n => Math.abs(s / n - 1) < 0.06)) continue
+  for (const s of scales) {
     const ox0 = grid.x0 - s * minX - 10, ox1 = grid.x0 + inner - s * maxX + 10
     const oy0 = grid.y0 + s * maxZ - 10, oy1 = grid.y0 + inner + s * minZ + 10
     for (let ox = ox0; ox <= ox1; ox += 4) for (let oy = oy0; oy <= oy1; oy += 4) {

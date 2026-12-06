@@ -4168,6 +4168,31 @@ rather than solved.
       illustration with no paths, so the outline scored 0.27 at the field
       scale 0.2, yet its guard stood 1.3 px from the dot. Overlaid on the
       page, the map sits in the cape's land with the guard on "Outpost".
+    - **Draw fits on several cores, 2026-12-06 (uncommitted).** The page
+      and part tries (alignToGameMap) run in up to 8 workers
+      (`lib/fitPool.ts`, `lib/fitWorker.ts`, Vite `?worker&inline`); the
+      answers are picked in the one-core order: every page at once, the
+      viewed one taken if it fits, else the best other; then parts page by
+      page, the first that fits (later tries aren't started once one has).
+      While the pages are tried, the zone's parts are drawn on the main
+      thread, for zones with more than one page. With no workers the same
+      code runs on the main thread.
+      - The CSP needed `worker-src 'self' blob:` (index.html): the inline
+        worker is a blob URL, refused under `script-src 'self'` alone,
+        which silently fell back to the main thread.
+      - Times, fresh page load, Draw: clean (before -> after): Upper
+        Delkfutt's Tower 47 -> 15 s, Middle Delkfutt's 49 -> 27, Den of
+        Rancor (no fit) 134 -> 33, Crawlers' Nest 71 -> 24, Castle Zvahl
+        Keep [S] 53 -> 26, The Boyahda Tree (no fit) 81 -> 21, Gustav
+        Tunnel 16 -> 10, Bastok Markets 13 -> 10, West Ronfaure 7.5 ->
+        5.5, Yhoator 14 -> 9.5, Cape Teriggan 11 -> 8.5. Same page and fit
+        in every one; the packaged build too (Gustav 10.5 s).
+      - mapAlign: a page's reading (ink, grid, land, drawing, distance
+        map) is kept with the page (`readPage`), and the outline search
+        held to the standard scales searches only those three (it went
+        over ~18 near them, then the round-scale search did them again).
+        Results identical on a 9-zone sweep; on its own no faster: the
+        time was the free-scale whole-zone searches and the land fit.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

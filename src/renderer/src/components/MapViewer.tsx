@@ -6,6 +6,7 @@ import { fileIdPath } from '../lib/fileTable'
 import { drawZoneMap, seedIslands, seedLevels, type MapStyle, type Seed, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { blankParchment, parchmentFromImage, type Parchment } from '../lib/mapParchment'
+import { fitJobs, type FitJob } from '../lib/fitPool'
 import { alignToGameMap, confirmByOutpost, gameFootprint, gameLandMask, outpostDots, snapToOutpost, toGamePage, type Alignment } from '../lib/mapAlign'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
@@ -472,36 +473,65 @@ export default function MapViewer({
         ({ align, gameIndex, part, bestFit, outpost } = known)
         game = gameIndex >= 0 ? all[gameIndex] : null
       }
-      for (const i of known || !map ? [] : order) {
-        if (i !== viewed) {
-          setDrawn({ status: 'drawing', note: `Page ${pageLabel(all[viewed], viewed)} didn't fit; trying the others (${order.indexOf(i)} of ${order.length - 1})…` })
-          await new Promise(r => setTimeout(r, 30))
-          if (token !== drawToken.current) return
-        }
-        let a = alignToGameMap(map!, all[i])
-        if (a) bestFit = Math.max(bestFit, a.fit)
+      // The tries run on several cores (lib/fitPool), the answers taken in
+      // the order a one-at-a-time search would: the viewed page, then the
+      // best of the others.
+      const cancelled = () => token !== drawToken.current
+      const pageKey = (i: number) => `${token}|page${i}`
+      const whole = map
+      const consider = async (a: Alignment | null | undefined, i: number) => {
+        if (!a) return
+        bestFit = Math.max(bestFit, a.fit)
         // Under the bar, but with a guard on the page's outpost dot: trusted.
-        if (a && !a.ok) a = confirmByOutpost(a, all[i], guards ??= await guardSpots(ffxiPath, zone.id)) ?? a
-        if (a && a.ok && (!align || a.fit > align.fit)) { align = a; game = all[i]; gameIndex = i }
-        // The viewed page fitting is enough: it's the one asked for.
-        if (i === viewed && align) break
+        if (!a.ok) a = confirmByOutpost(a, all[i], guards ??= await guardSpots(ffxiPath, zone.id)) ?? a
+        if (a.ok && (!align || a.fit > align.fit)) { align = a; game = all[i]; gameIndex = i }
+      }
+      // The zone's separate parts (zoneParts), drawn when first needed.
+      let parts: ReturnType<typeof zoneParts> | null = null
+      const drawnParts: (ZoneMap | null)[] = []
+      const partMap = (k: number) => (drawnParts[k] ??= drawZoneMap(col, { style: 'clean', seeds: parts![k].seeds, band: parts![k].band, deepWater: true }))
+      if (!known && whole && order.length) {
+        const job = (i: number): FitJob => ({ mapKey: `${token}|whole`, map: () => whole, pageKey: pageKey(i), page: all[i] })
+        // Every page at once: the viewed one is taken if it fits (it's the
+        // one asked for), else the best of the others.
+        if (order.length > 1) setDrawn({ status: 'drawing', note: `Fitting the zone to its ${order.length} map pages…` })
+        let finished = false
+        const pass = fitJobs(order.map(job), {
+          cancelled,
+          progress: n => { if (order.length > 1) setDrawn({ status: 'drawing', note: `Fitting the zone to its ${order.length} map pages (${n} done)…` }) },
+        }).then(r => { finished = true; return r })
+        // Meanwhile, here, the parts are drawn, for if no page fits the whole
+        // (with one page the fit is quick, and a part half drawn would hold it up).
+        if (order.length > 1) parts = zoneParts(col, seeds)
+        for (let k = 0; parts && k < parts.length && !finished && !cancelled(); k++) {
+          await new Promise(r => setTimeout(r, 0))
+          if (!finished) partMap(k)
+        }
+        const got = await pass
+        if (cancelled()) return
+        for (let k = 0; k < order.length && !(k === 1 && align); k++) await consider(got[k], order[k])
       }
       // No page fits the whole zone: a zone whose parts don't join (the Gates,
       // Delkfutt's floors, Bibiki Bay's isle) or whose levels stand over each
       // other has each part on a page of its own, so each part is tried alone
       // (zoneParts), the viewed page first (the map sweep, 2026-12-04/05).
       if (!known && !align && all.length) {
-        const parts = zoneParts(col, seeds)
-        const drawnParts: (ZoneMap | null)[] = parts.map(() => null)
-        let tries = 0
-        search: for (const i of order) for (let k = 0; k < parts.length; k++) {
-          setDrawn({ status: 'drawing', note: `No page fits the whole zone; trying its ${parts.length} separate parts one at a time (${++tries} of ${parts.length * order.length})…` })
-          await new Promise(r => setTimeout(r, 30))
-          if (token !== drawToken.current) return
-          const m = drawnParts[k] ??= drawZoneMap(col, { style: 'clean', seeds: parts[k].seeds, band: parts[k].band, deepWater: true })
-          const a = alignToGameMap(m, all[i], { standardOnly: true })
-          if (a && a.ok && a.onDrawn >= PART_ON_DRAWN) { align = a; game = all[i]; gameIndex = i; part = parts[k]; break search }
-        }
+        parts ??= zoneParts(col, seeds)
+        // Page by page, each part on it; the first that fits, in that order.
+        const jobs: (FitJob & { i: number; k: number })[] = []
+        for (const i of order) for (let k = 0; k < parts.length; k++) jobs.push({
+          i, k, mapKey: `${token}|part${k}`, pageKey: pageKey(i), page: all[i], opts: { standardOnly: true },
+          map: () => partMap(k),
+        })
+        const n = parts.length
+        const note = (d: number) => setDrawn({ status: 'drawing', note: `No page fits the whole zone; trying its ${n} separate parts on each page (${d} of ${jobs.length} done)…` })
+        note(0)
+        await new Promise(r => setTimeout(r, 30))
+        const fits = (a: Alignment) => a.ok && a.onDrawn >= PART_ON_DRAWN
+        const got = await fitJobs(jobs, { cancelled, progress: note, stop: fits })
+        if (cancelled()) return
+        const hit = got.findIndex(a => a && fits(a))
+        if (hit >= 0) { align = got[hit]!; game = all[jobs[hit].i]; gameIndex = jobs[hit].i; part = parts[jobs[hit].k] }
       }
       // Where the page marks an outpost, the guards there set the place
       // exactly: the outline only finds it to a square on the jungle pages.
