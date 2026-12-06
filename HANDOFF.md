@@ -4125,7 +4125,7 @@ rather than solved.
         Mines), Dho Gates page 1 (Cirdas Caverns, Foret de Hennetiel x2,
         Marjami Ravine).
       - Not done: names that dodge each other.
-    - **Exit arrows, 2026-12-05 (uncommitted).** Exits are drawn as arrows
+    - **Exit arrows, 2026-12-05 (1d3fb2a).** Exits are drawn as arrows
       the way out, as the game's pages draw them, with the name past the
       tip (left of a west arrow, below a south one); green with dark edges,
       white with black on the outline style.
