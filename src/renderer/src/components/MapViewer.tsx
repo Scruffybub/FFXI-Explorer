@@ -6,7 +6,7 @@ import { fileIdPath } from '../lib/fileTable'
 import { drawZoneMap, seedIslands, seedLevels, type MapStyle, type Seed, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { blankParchment, parchmentFromImage, type Parchment } from '../lib/mapParchment'
-import { alignToGameMap, gameFootprint, gameLandMask, outpostDots, snapToOutpost, toGamePage, type Alignment } from '../lib/mapAlign'
+import { alignToGameMap, confirmByOutpost, gameFootprint, gameLandMask, outpostDots, snapToOutpost, toGamePage, type Alignment } from '../lib/mapAlign'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
 import { npcNames, npcStations } from '../lib/npcStations'
@@ -336,11 +336,16 @@ type FitFound = { align: Alignment | null; gameIndex: number; part: { seeds: See
 /** The conquest guards' names (", R.K." San d'Oria, ", I.M." Bastok, ", W.W." Windurst). */
 const GUARD = /, (R\.K|I\.M|W\.W)\.$/
 
+/** Where a zone's conquest guards stand, world (x, z); none if its NPC names won't read. */
+async function guardSpots(ffxiPath: string, zoneId: number): Promise<[number, number][]> {
+  let names: Map<number, string>
+  try { names = await npcNames(ffxiPath, zoneId) } catch { return [] }
+  return npcStations(zoneId).filter(st => GUARD.test(names.get(st[0]) ?? '')).map(st => [st[1], st[3]] as [number, number])
+}
+
 /** A whole-zone fit moved onto the page's outpost dot by the guards there (snapToOutpost); the fit as it was when there's none. */
 async function outpostFit(ffxiPath: string, zoneId: number, a: Alignment, page: MapPage): Promise<{ align: Alignment; shift: [number, number] | null }> {
-  let names: Map<number, string>
-  try { names = await npcNames(ffxiPath, zoneId) } catch { return { align: a, shift: null } }
-  const guards = npcStations(zoneId).filter(st => GUARD.test(names.get(st[0]) ?? '')).map(st => [st[1], st[3]] as [number, number])
+  const guards = await guardSpots(ffxiPath, zoneId)
   const snap = guards.length ? snapToOutpost(a, page, guards) : null
   return snap ?? { align: a, shift: null }
 }
@@ -458,6 +463,7 @@ export default function MapViewer({
       let game: MapPage | null = null, gameIndex = -1, bestFit = 0
       let part: { seeds: Seed[]; band?: [number, number] } | null = null
       let outpost: [number, number] | null = null
+      let guards: [number, number][] | undefined
       const known = all.length ? fitCache.get(fitKey(viewed)) : undefined
       // Drawn once to find the fit (clean: the fit is the same for every
       // style); a zone without a game page is drawn once, in its style.
@@ -472,8 +478,10 @@ export default function MapViewer({
           await new Promise(r => setTimeout(r, 30))
           if (token !== drawToken.current) return
         }
-        const a = alignToGameMap(map!, all[i])
+        let a = alignToGameMap(map!, all[i])
         if (a) bestFit = Math.max(bestFit, a.fit)
+        // Under the bar, but with a guard on the page's outpost dot: trusted.
+        if (a && !a.ok) a = confirmByOutpost(a, all[i], guards ??= await guardSpots(ffxiPath, zone.id)) ?? a
         if (a && a.ok && (!align || a.fit > align.fit)) { align = a; game = all[i]; gameIndex = i }
         // The viewed page fitting is enough: it's the one asked for.
         if (i === viewed && align) break
@@ -510,7 +518,7 @@ export default function MapViewer({
         const which = all.length > 1 ? ` page ${pageLabel(game, gameIndex)}` : ''
         alignNote = part
           ? `grid matches the game's map${which} for the part of the zone it shows (${Math.round(align.fit * 100)}% fit); for another part, view its page and draw again`
-          : `grid matches the game's map${which} (${align.method === 'land' ? 'land' : 'outlines'}, ${Math.round(align.fit * 100)}% fit${outpost ? '; placed by its outpost mark' : ''})`
+          : `grid matches the game's map${which} (${align.method === 'land' ? 'land' : 'outlines'}, ${Math.round(align.fit * 100)}% fit${align.byOutpost ? '; under the bar, but its outpost guard stands on the outpost mark' : outpost ? '; placed by its outpost mark' : ''})`
         if (gameIndex !== viewed) setPage(gameIndex)
       } else if (all.length) {
         map = drawZoneMap(col, { style: st, seeds })

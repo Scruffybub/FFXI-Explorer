@@ -62,6 +62,8 @@ export interface Alignment {
   onRose: number
   /** Whether the score is good enough to trust. */
   ok: boolean
+  /** Trusted only because an outpost guard stands on the page's outpost dot (confirmByOutpost). */
+  byOutpost?: boolean
   grid: GameGrid
   /** The game grid's footprint in world units: what the drawer should frame. */
   frame: Bounds
@@ -684,14 +686,14 @@ export function outpostDots(page: { width: number; height: number; rgba: ArrayLi
  * has a guard 32 px from one) and a guard within one square of it (the
  * border guards stand far off); null otherwise. `guards` are world (x, z).
  */
-export function snapToOutpost(a: Alignment, page: { width: number; height: number; rgba: ArrayLike<number> }, guards: [number, number][]): { align: Alignment; shift: [number, number] } | null {
+export function snapToOutpost(a: Alignment, page: { width: number; height: number; rgba: ArrayLike<number> }, guards: [number, number][], within = a.grid.cell): { align: Alignment; shift: [number, number] } | null {
   const dots = outpostDots(page)
   if (dots.length !== 1) return null
   let best: { d: number; dx: number; dy: number } | null = null
   for (const [px, py] of dots) for (const [x, z] of guards) {
     const [gx, gy] = toGamePage(a, x, z)
     const d = Math.hypot(px - gx, py - gy)
-    if (d <= a.grid.cell && (!best || d < best.d)) best = { d, dx: px - gx, dy: py - gy }
+    if (d <= within && (!best || d < best.d)) best = { d, dx: px - gx, dy: py - gy }
   }
   if (!best) return null
   const ox = a.ox + best.dx, oy = a.oy + best.dy, inner = a.grid.cell * CELLS
@@ -702,4 +704,17 @@ export function snapToOutpost(a: Alignment, page: { width: number; height: numbe
     },
     shift: [best.dx, best.dy],
   }
+}
+
+/**
+ * A fit under the bar that puts an outpost guard on the page's one outpost
+ * dot, to within an eighth of a square: by chance that's nearly impossible,
+ * so it's trusted (and moved onto the dot). Cape Teriggan's outline fit
+ * scored under the bar with its guard 1.3 px from the dot (the map sweep,
+ * 2026-12-05). Null when there's no such dot and guard.
+ */
+export function confirmByOutpost(a: Alignment, page: { width: number; height: number; rgba: ArrayLike<number> }, guards: [number, number][]): Alignment | null {
+  if (a.ok || a.onRose >= ON_ROSE_MAX) return null
+  const snap = snapToOutpost(a, page, guards, a.grid.cell / 8)
+  return snap ? { ...snap.align, ok: true, byOutpost: true } : null
 }

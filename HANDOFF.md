@@ -4159,6 +4159,15 @@ rather than solved.
         up in the chat auto-translate dictionaries (ROM/76/23, ROM/168/25),
         NPC name lists (ROM/27/*), dialog and quest logs. The table is
         presumably in the packed FFXiMain.dll, which stays unopened.
+    - **Outpost confirms a fit, 2026-12-05 (uncommitted).** A fit under
+      the bar is trusted when the page has one outpost dot and a conquest
+      guard lands within an eighth of a square of it (`confirmByOutpost`,
+      then moved onto the dot); the HUD says so. Of the 86 zones without
+      a fit in the outpost sweep, only Cape Teriggan qualifies: its page
+      (ROM/282/121; ROM/17/37 is a "Dummy Map" draft) is a loose
+      illustration with no paths, so the outline scored 0.27 at the field
+      scale 0.2, yet its guard stood 1.3 px from the dot. Overlaid on the
+      page, the map sits in the cape's land with the guard on "Outpost".
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
