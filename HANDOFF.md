@@ -4159,7 +4159,7 @@ rather than solved.
         up in the chat auto-translate dictionaries (ROM/76/23, ROM/168/25),
         NPC name lists (ROM/27/*), dialog and quest logs. The table is
         presumably in the packed FFXiMain.dll, which stays unopened.
-    - **Outpost confirms a fit, 2026-12-05 (uncommitted).** A fit under
+    - **Outpost confirms a fit, 2026-12-05 (28dc4f8).** A fit under
       the bar is trusted when the page has one outpost dot and a conquest
       guard lands within an eighth of a square of it (`confirmByOutpost`,
       then moved onto the dot); the HUD says so. Of the 86 zones without
