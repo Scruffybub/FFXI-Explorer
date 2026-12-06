@@ -1,4 +1,5 @@
 import type { MapStyle, ZoneMap } from './mapMaker'
+import { pageChrome } from './mapPage'
 
 /**
  * The map maker's edit layer, stage 3 (2026-11-24): the user's own labels,
@@ -199,16 +200,34 @@ export function drawEditOverlay(ctx: CanvasRenderingContext2D, f: PageFrame, edi
   // game's pages draw them, and past its tip the zone it leads to (one of
   // each group). Under the player's own markers.
   const mr = s * 0.011
-  for (const e of exits) {
+  const arrows = exits.map(e => {
     const [x, y] = toPage(f, e.x, e.z)
     const [dx, dy] = e.dir ? [e.dir[0], -e.dir[1]] : [1, 0]
-    exitArrow(ctx, x, y, dx, dy, mr, style)
-    if (!e.label) continue
-    // Past the tip: left or right of it, or above or below it when the arrow points mostly up or down.
-    const tx = x + dx * mr * 2.1, ty = y + dy * mr * 2.1, px = s * 0.012
-    if (Math.abs(dx) >= 0.5) text(ctx, e.name, tx + Math.sign(dx) * mr * 0.4, ty, px, ink, halo, dx > 0 ? 'left' : 'right', parch, false)
-    else text(ctx, e.name, tx, ty + Math.sign(dy) * px * 0.9, px, ink, halo, 'center', parch, false)
-  }
+    return { e, x, y, dx, dy }
+  })
+  for (const a of arrows) exitArrow(ctx, a.x, a.y, a.dx, a.dy, mr, style)
+  // The names dodge each other, the arrows, the player's markers and the
+  // page edge: the first free spot of a few round the arrow, past its tip first.
+  const px = s * 0.012
+  const taken: Box[] = arrows.map(a => grow(span([a.x, a.y], [a.x + a.dx * mr * 2, a.y + a.dy * mr * 2]), mr * 0.8))
+  for (const m of edits.markers) { const [x, y] = toPage(f, m.x, m.z); taken.push([x - mr, y - mr, x + mr, y + mr]) }
+  const chrome = pageChrome(f.map, f.margin)
+  const page: Box = chrome.frame
+  taken.push(...chrome.keepOff)
+  ctx.save()
+  ctx.font = fontFor(px, parch, false)
+  arrows.forEach((a, k) => {
+    if (!a.e.label) return
+    const w = ctx.measureText(a.e.name).width
+    const spots = nameSpots(a.x, a.y, a.dx, a.dy, mr, px, w)
+    // (Its own arrow's box is left out: the spots are placed clear of the arrow itself.)
+    const score = (b: Box) => (inside(b, page) ? 0 : 1e9) + taken.reduce((t, o, j) => t + (j === k ? 0 : overlap(b, o)), 0)
+    let best = spots[0], bestScore = score(spots[0].box)
+    for (const sp of spots.slice(1)) { if (bestScore === 0) break; const sc = score(sp.box); if (sc < bestScore) { best = sp; bestScore = sc } }
+    taken.push(best.box)
+    text(ctx, a.e.name, best.x, best.y, px, ink, halo, best.align, parch, false)
+  })
+  ctx.restore()
 
   // Markers, with their notes beside them.
   for (const m of edits.markers) {
@@ -230,9 +249,43 @@ export function drawEditOverlay(ctx: CanvasRenderingContext2D, f: PageFrame, edi
   }
 }
 
+const fontFor = (px: number, parch: boolean, label: boolean) =>
+  `${parch ? (label ? 'italic ' : '') : label ? '600 ' : ''}${Math.round(px)}px ${parch ? 'Georgia, "Times New Roman", serif' : '"Segoe UI", Arial, sans-serif'}`
+
+/** A page rectangle: left, top, right, bottom. */
+type Box = [number, number, number, number]
+const span = (a: [number, number], b: [number, number]): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
+const grow = (b: Box, d: number): Box => [b[0] - d, b[1] - d, b[2] + d, b[3] + d]
+const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]))
+const inside = (a: Box, b: Box) => a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3]
+
+/**
+ * Where an exit's name may go, best first: past the arrow's tip on the side
+ * it points to, then the tip's other sides, then round the arrow's foot.
+ * Each with the box the text (and its halo) covers.
+ */
+function nameSpots(x: number, y: number, dx: number, dy: number, mr: number, px: number, w: number): { x: number; y: number; align: CanvasTextAlign; box: Box }[] {
+  const h = px * 1.15, gap = mr * 0.4
+  const at = (ax: number, ay: number, side: 'r' | 'l' | 'u' | 'd', v = px * 0.9) => {
+    switch (side) {
+      case 'r': return { x: ax + gap, y: ay, align: 'left' as const, box: [ax + gap, ay - h / 2, ax + gap + w, ay + h / 2] as Box }
+      case 'l': return { x: ax - gap, y: ay, align: 'right' as const, box: [ax - gap - w, ay - h / 2, ax - gap, ay + h / 2] as Box }
+      case 'u': return { x: ax, y: ay - v, align: 'center' as const, box: [ax - w / 2, ay - v - h / 2, ax + w / 2, ay - v + h / 2] as Box }
+      case 'd': return { x: ax, y: ay + v, align: 'center' as const, box: [ax - w / 2, ay + v - h / 2, ax + w / 2, ay + v + h / 2] as Box }
+    }
+  }
+  const tx = x + dx * mr * 2.1, ty = y + dy * mr * 2.1
+  const ahead: 'r' | 'l' | 'u' | 'd' = Math.abs(dx) >= 0.5 ? (dx > 0 ? 'r' : 'l') : dy > 0 ? 'd' : 'u'
+  const back = { r: 'l', l: 'r', u: 'd', d: 'u' } as const
+  const across: ('r' | 'l' | 'u' | 'd')[] = ahead === 'r' || ahead === 'l' ? ['u', 'd'] : ['r', 'l']
+  // Beside the arrow, clear of its head (half-width 0.8 mr).
+  const fx = x - dx * mr * 0.6, fy = y - dy * mr * 0.6, clear = px * 0.6 + mr * 0.8
+  return [at(tx, ty, ahead), ...across.map(sd => at(tx, ty, sd, clear)), ...across.map(sd => at(fx, fy, sd, clear)), at(fx, fy, back[ahead])]
+}
+
 function text(ctx: CanvasRenderingContext2D, t: string, x: number, y: number, px: number, ink: string, halo: string, align: CanvasTextAlign, parch: boolean, label: boolean) {
   ctx.save()
-  ctx.font = `${parch ? (label ? 'italic ' : '') : label ? '600 ' : ''}${Math.round(px)}px ${parch ? 'Georgia, "Times New Roman", serif' : '"Segoe UI", Arial, sans-serif'}`
+  ctx.font = fontFor(px, parch, label)
   ctx.textAlign = align
   ctx.textBaseline = 'middle'
   ctx.lineJoin = 'round'

@@ -163,11 +163,7 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
   }
 
   // ── Banner and compass in the emptiest corners ──
-  const corners = emptiestCorners(map)
-  const titleCorner = corners[0], compassCorner = corners[1]
-  const bw = map.width * 0.42, bh = s * 0.07
-  const bx = margin + (titleCorner[0] ? map.width - bw - s * 0.02 : s * 0.02)
-  const by = margin + (titleCorner[1] ? map.height - bh - s * 0.02 : s * 0.02)
+  const { banner: [bx, by, bw, bh], rose: [cx, cy, cr] } = chromePlaces(map, margin)
   if (parch) ribbon(ctx, bx, by, bw, bh, opts.title)
   else {
     ctx.fillStyle = outline ? 'rgb(255,255,255)' : 'rgba(252,251,248,0.92)'
@@ -177,15 +173,39 @@ export function composeMapPage(map: ZoneMap, opts: { style: MapStyle; title: str
     ctx.font = `600 ${Math.round(bh * 0.5)}px "Segoe UI", Arial, sans-serif`
     ctx.fillText(opts.title, bx + bh * 0.3, by + bh / 2, bw - bh * 0.6)
   }
-  const cr = s * 0.07
-  const cx = margin + (compassCorner[0] ? map.width - cr * 1.4 : cr * 1.4)
-  const cy = margin + (compassCorner[1] ? map.height - cr * 1.4 : cr * 1.4)
   if (parch) compassRose(ctx, cx, cy, cr)
   else northArrow(ctx, cx, cy, cr)
   if (!parch) scaleBar(ctx, map, margin, s)
 
   const out = ctx.getImageData(0, 0, W, H)
   return { width: W, height: H, rgba: out.data, margin }
+}
+
+/** The banner (x, y, width, height) and compass (centre, radius) on a page, in its emptiest corners. */
+function chromePlaces(map: ZoneMap, margin: number): { banner: [number, number, number, number]; rose: [number, number, number] } {
+  const s = Math.max(map.width, map.height)
+  const corners = emptiestCorners(map)
+  const titleCorner = corners[0], compassCorner = corners[1]
+  const bw = map.width * 0.42, bh = s * 0.07
+  const bx = margin + (titleCorner[0] ? map.width - bw - s * 0.02 : s * 0.02)
+  const by = margin + (titleCorner[1] ? map.height - bh - s * 0.02 : s * 0.02)
+  const cr = s * 0.07
+  const cx = margin + (compassCorner[0] ? map.width - cr * 1.4 : cr * 1.4)
+  const cy = margin + (compassCorner[1] ? map.height - cr * 1.4 : cr * 1.4)
+  return { banner: [bx, by, bw, bh], rose: [cx, cy, cr] }
+}
+
+/**
+ * What text drawn over a page should stay off (left, top, right, bottom in
+ * page pixels): the banner with its ribbon tails, the compass with its "N".
+ * And the frame round the map, to stay inside.
+ */
+export function pageChrome(map: ZoneMap, margin: number): { frame: [number, number, number, number]; keepOff: [number, number, number, number][] } {
+  const { banner: [bx, by, bw, bh], rose: [cx, cy, cr] } = chromePlaces(map, margin)
+  return {
+    frame: [margin, margin, margin + map.width, margin + map.height],
+    keepOff: [[bx - bh * 0.5, by - bh * 0.1, bx + bw + bh * 0.5, by + bh * 1.4], [cx - cr * 1.2, cy - cr * 1.6, cx + cr * 1.2, cy + cr * 1.2]],
+  }
 }
 
 /** Corners [right?, bottom?] in order of how little map they hold (least first). */

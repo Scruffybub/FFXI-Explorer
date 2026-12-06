@@ -4142,6 +4142,23 @@ rather than solved.
         is out; failing that, away from the middle of the reachable ground
         (`wayOut`). The floor test alone was wrong on 3 of Yhoator's 12
         (doors in the Temple's gatehouses), hence the pair first.
+    - **Exit names dodge, 2026-12-05 (uncommitted).** Each name takes the
+      first free spot of six round its arrow (past the tip first, then the
+      tip's two other sides, then beside the arrow's foot); free means off
+      the other arrows, the names already placed, the player's markers, the
+      title banner and compass (`pageChrome` in mapPage.ts, shared with
+      `composeMapPage`), and inside the map's frame. With none free, the
+      least covered. Checked on Bhaflau Thickets (two Aydeewa arrows facing
+      each other: one name now above, one below), Western Altepa, Lower
+      Jeuno and Tavnazian Safehold (unchanged, nothing in the way).
+      - Dead end, the town "m" boxes: small boxes over town buildings
+        (Southern San d'Oria 31, Port Jeuno 26, Metalworks 23; 34 zones)
+        with indices 0x105-0x27c running on across towns. Likely the town
+        map's facility markers, but no name table for them is in the DATs:
+        "Auction House", "Guild Salesroom" and "Chocobo Stables" only turn
+        up in the chat auto-translate dictionaries (ROM/76/23, ROM/168/25),
+        NPC name lists (ROM/27/*), dialog and quest logs. The table is
+        presumably in the packed FFXiMain.dll, which stays unopened.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
