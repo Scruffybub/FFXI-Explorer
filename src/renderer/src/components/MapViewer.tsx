@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { parseMinimapDat, parseTexturesFromDat, parseZoneCollision, parseZoneFile, type ParsedCollision, type ParsedZone } from '../lib/ffxi-dat'
+import { blockBytes, blockList, parseMinimapDat, parseTexturesFromDat, parseZoneCollision, parseZoneFile, type ParsedCollision, type ParsedZone } from '../lib/ffxi-dat'
 import { renderZoneTopDown, texturedGround } from '../lib/mapTexture'
 import { mergeRooms, roomFileIds } from '../lib/zoneRooms'
 import { fileIdPath } from '../lib/fileTable'
 import { drawZoneMap, seedIslands, seedLevels, type MapStyle, type Seed, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { blankParchment, parchmentFromImage, type Parchment } from '../lib/mapParchment'
-import { alignToGameMap, gameFootprint, gameLandMask, toGamePage, type Alignment } from '../lib/mapAlign'
+import { alignToGameMap, gameFootprint, gameLandMask, outpostDots, snapToOutpost, toGamePage, type Alignment } from '../lib/mapAlign'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
 import { npcNames, npcStations } from '../lib/npcStations'
@@ -222,7 +222,7 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
   }
   const usedFit = used ? fits.find(f => f.page === used.name) ?? null : null
   // Grid squares of named NPCs against the ones a wiki gives ([name, "G-8"]).
-  let npcCheck: { name: string; wiki: string; ours: string | null; off: number | null }[] | undefined
+  let npcCheck: { name: string; wiki: string; ours: string | null; off: number | null; at?: number[] }[] | undefined
   if (npcs.length && usedFit?.a) {
     const a = usedFit.a
     const names = await npcNames(ffxiPath, zone.id)
@@ -237,8 +237,15 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
       const ours = String.fromCharCode(65 + c) + '-' + (r + 1)
       const m = wiki.match(/([A-O])-(\d+)/)
       const off = m ? Math.max(Math.abs(m[1].charCodeAt(0) - 65 - c), Math.abs(Number(m[2]) - 1 - r)) : null
-      return { name, wiki, ours, off }
+      return { name, wiki, ours, off, at: [+gx.toFixed(1), +gy.toFixed(1)] }
     })
+  }
+  // Census (window.__outpost): the page's outpost dots and the conquest guards at the fit.
+  let outpost: unknown
+  if ((window as unknown as { __outpost?: boolean }).__outpost && usedFit?.a && used) {
+    const a = usedFit.a, names = await npcNames(ffxiPath, zone.id)
+    const guards = npcStations(zone.id).map(st => ({ n: names.get(st[0]) ?? '', p: toGamePage(a, st[1], st[3]) })).filter(q => GUARD.test(q.n)).map(q => [q.n, +q.p[0].toFixed(1), +q.p[1].toFixed(1)])
+    outpost = { method: usedFit.method, ok: usedFit.ok, dots: outpostDots(used).map(d => d.map(v => +v.toFixed(1))), guards }
   }
   let image: string | undefined
   // The picture shows the page that fits best (page 1 when none has a fit).
@@ -253,7 +260,7 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
     used: usedFit ? { ...usedFit, a: undefined, foot: undefined } : null,
     best: fits.length ? (({ a: _a, foot: _f, ...f }) => f)(fits.reduce((p, q) => (q.fit > p.fit ? q : p))) : null,
     fits: fits.map(({ a: _a, foot: _f, ...f }) => f),
-    image, npcCheck, islands,
+    image, npcCheck, islands, outpost,
   }
 }
 /** Census: a zone drawn as the page is (deep water left out unless it's the floor). */
@@ -265,7 +272,7 @@ async function mapReach(ffxiPath: string, zoneId: number) {
   const m = drawZoneMap(col, { style: 'clean', seeds: walkableSeeds(zone.id), maxSize: 768 })
   return { id: zoneId, name: zone.name, reachable: +m.reachable.toFixed(3), deepWater: m.deepWater }
 }
-if (CENSUS) Object.assign(window, { __mapReach: mapReach, __mapSweep: mapSweep, __mapZones: () => ZONES.map(z => [z.id, z.name, z.mapPaths.length, z.mapPaths]) })
+if (CENSUS) Object.assign(window, { __blockBytes: async (root: string, path: string, t: number) => blockBytes(await window.ffxi.readDat(root, path), t), __blocks: async (root: string, path: string) => blockList(await window.ffxi.readDat(root, path)), __mapReach: mapReach, __mapSweep: mapSweep, __mapZones: () => ZONES.map(z => [z.id, z.name, z.mapPaths.length, z.mapPaths]) })
 
 /**
  * The game's blank parchment for "Draw: parchment" (lib/mapParchment), built
@@ -313,7 +320,18 @@ async function ownSheet(): Promise<{ name: string; sheet: Parchment | null } | n
  * the search (over a minute for some zones). The fit is found on the clean
  * style's draw, so it is the same for every style.
  */
-type FitFound = { align: Alignment | null; gameIndex: number; part: { seeds: Seed[]; band?: [number, number] } | null; bestFit: number }
+type FitFound = { align: Alignment | null; gameIndex: number; part: { seeds: Seed[]; band?: [number, number] } | null; bestFit: number; outpost: [number, number] | null }
+/** The conquest guards' names (", R.K." San d'Oria, ", I.M." Bastok, ", W.W." Windurst). */
+const GUARD = /, (R\.K|I\.M|W\.W)\.$/
+
+/** A whole-zone fit moved onto the page's outpost dot by the guards there (snapToOutpost); the fit as it was when there's none. */
+async function outpostFit(ffxiPath: string, zoneId: number, a: Alignment, page: MapPage): Promise<{ align: Alignment; shift: [number, number] | null }> {
+  let names: Map<number, string>
+  try { names = await npcNames(ffxiPath, zoneId) } catch { return { align: a, shift: null } }
+  const guards = npcStations(zoneId).filter(st => GUARD.test(names.get(st[0]) ?? '')).map(st => [st[1], st[3]] as [number, number])
+  const snap = guards.length ? snapToOutpost(a, page, guards) : null
+  return snap ?? { align: a, shift: null }
+}
 const fitCache = new Map<string, FitFound>()
 
 /** Fit scales to the viewport; the fixed steps are for reading fine labels. */
@@ -421,12 +439,13 @@ export default function MapViewer({
       const order = all.length ? [viewed, ...all.map((_, i) => i).filter(i => i !== viewed)] : []
       let game: MapPage | null = null, gameIndex = -1, bestFit = 0
       let part: { seeds: Seed[]; band?: [number, number] } | null = null
+      let outpost: [number, number] | null = null
       const known = all.length ? fitCache.get(fitKey(viewed)) : undefined
       // Drawn once to find the fit (clean: the fit is the same for every
       // style); a zone without a game page is drawn once, in its style.
       let map = known ? null : drawZoneMap(col, { style: all.length ? 'clean' : st, seeds, deepWater: all.length > 0 })
       if (known) {
-        ({ align, gameIndex, part, bestFit } = known)
+        ({ align, gameIndex, part, bestFit, outpost } = known)
         game = gameIndex >= 0 ? all[gameIndex] : null
       }
       for (const i of known || !map ? [] : order) {
@@ -458,8 +477,12 @@ export default function MapViewer({
           if (a && a.ok && a.onDrawn >= PART_ON_DRAWN) { align = a; game = all[i]; gameIndex = i; part = parts[k]; break search }
         }
       }
+      // Where the page marks an outpost, the guards there set the place
+      // exactly: the outline only finds it to a square on the jungle pages.
+      if (!known && align && game && !part) ({ align, shift: outpost } = await outpostFit(ffxiPath, zone.id, align, game))
+      if (token !== drawToken.current) return
       if (!known && all.length) {
-        const found: FitFound = { align, gameIndex, part, bestFit }
+        const found: FitFound = { align, gameIndex, part, bestFit, outpost }
         fitCache.set(fitKey(viewed), found)
         if (gameIndex >= 0) fitCache.set(fitKey(gameIndex), found)
       }
@@ -469,7 +492,7 @@ export default function MapViewer({
         const which = all.length > 1 ? ` page ${pageLabel(game, gameIndex)}` : ''
         alignNote = part
           ? `grid matches the game's map${which} for the part of the zone it shows (${Math.round(align.fit * 100)}% fit); for another part, view its page and draw again`
-          : `grid matches the game's map${which} (${align.method === 'land' ? 'land' : 'outlines'}, ${Math.round(align.fit * 100)}% fit)`
+          : `grid matches the game's map${which} (${align.method === 'land' ? 'land' : 'outlines'}, ${Math.round(align.fit * 100)}% fit${outpost ? '; placed by its outpost mark' : ''})`
         if (gameIndex !== viewed) setPage(gameIndex)
       } else if (all.length) {
         map = drawZoneMap(col, { style: st, seeds })

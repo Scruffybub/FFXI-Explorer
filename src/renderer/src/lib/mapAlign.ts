@@ -653,3 +653,53 @@ function findGrid(ink: Uint8Array, W: number, H: number): GameGrid {
 export function pageGrid(page: { width: number; height: number; rgba: ArrayLike<number> }): GameGrid {
   return findGrid(gameInk(page), page.width, page.height)
 }
+
+/**
+ * The game's outpost marks (2026-12-05): a field page with a conquest
+ * outpost puts a small solid red dot (3 x 3) at the end of its "Outpost"
+ * pointer, where the outpost's guards stand (West Ronfaure's within 2 px of
+ * Doladepaiton, R.K.). Red pixels in clumps of 6 or more, inside the grid
+ * (the torn edge has stray red specks); centres in page pixels.
+ */
+export function outpostDots(page: { width: number; height: number; rgba: ArrayLike<number> }): [number, number][] {
+  const W = page.width, H = page.height, c = page.rgba
+  const g = findGrid(gameInk(page), W, H)
+  const x0 = g.found ? g.x0 : 17, y0 = g.found ? g.y0 : 17, x1 = x0 + 15 * (g.found ? g.cell : 31.9), y1 = y0 + 15 * (g.found ? g.cell : 31.9)
+  const clumps: { x: number; y: number; n: number }[] = []
+  for (let y = Math.ceil(y0); y < Math.min(H, y1); y++) for (let x = Math.ceil(x0); x < Math.min(W, x1); x++) {
+    const o = (y * W + x) * 4
+    if (!(c[o] > 150 && c[o + 1] < 90 && c[o + 2] < 90 && c[o] - c[o + 1] > 90)) continue
+    const k = clumps.find(q => Math.abs(q.x / q.n - x) < 5 && Math.abs(q.y / q.n - y) < 5)
+    if (k) { k.x += x; k.y += y; k.n++ } else clumps.push({ x, y, n: 1 })
+  }
+  return clumps.filter(q => q.n >= 6).map(q => [q.x / q.n + 0.5, q.y / q.n + 0.5])
+}
+
+/**
+ * A fit moved so the conquest guard nearest an outpost dot (outpostDots)
+ * stands on it: the page's one exact landmark. The jungle pages draw trees
+ * wider than the paths, so the outline can't pin their place (2026-12-05:
+ * Yhoator 19 px left and 11 up, Yuhtunga 22 left). Only a page with one
+ * red dot (towns mark other things in red, 3 to 28 of them: Port Windurst
+ * has a guard 32 px from one) and a guard within one square of it (the
+ * border guards stand far off); null otherwise. `guards` are world (x, z).
+ */
+export function snapToOutpost(a: Alignment, page: { width: number; height: number; rgba: ArrayLike<number> }, guards: [number, number][]): { align: Alignment; shift: [number, number] } | null {
+  const dots = outpostDots(page)
+  if (dots.length !== 1) return null
+  let best: { d: number; dx: number; dy: number } | null = null
+  for (const [px, py] of dots) for (const [x, z] of guards) {
+    const [gx, gy] = toGamePage(a, x, z)
+    const d = Math.hypot(px - gx, py - gy)
+    if (d <= a.grid.cell && (!best || d < best.d)) best = { d, dx: px - gx, dy: py - gy }
+  }
+  if (!best) return null
+  const ox = a.ox + best.dx, oy = a.oy + best.dy, inner = a.grid.cell * CELLS
+  return {
+    align: {
+      ...a, ox, oy,
+      frame: { minX: (a.grid.x0 - ox) / a.s, maxX: (a.grid.x0 + inner - ox) / a.s, maxZ: (oy - a.grid.y0) / a.s, minZ: (oy - a.grid.y0 - inner) / a.s },
+    },
+    shift: [best.dx, best.dy],
+  }
+}

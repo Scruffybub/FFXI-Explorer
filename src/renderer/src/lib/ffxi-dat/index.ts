@@ -1,6 +1,6 @@
 export { DatReader } from './DatReader'
 export { parseTextures, parseTextureBlock, decompressDXT1, decompressDXT3 } from './TextureParser'
-export { parseZoneFile, parseZoneCollision, parseTexturesFromDat, parseSystemEffects, SYSTEM_SPAWN_DIR, type SystemEffects } from './ZoneFile'
+export { parseZoneFile, parseZoneCollision, blockList, blockBytes, parseTexturesFromDat, parseSystemEffects, SYSTEM_SPAWN_DIR, type SystemEffects } from './ZoneFile'
 export { parseMinimapDat } from './MinimapParser'
 export { parseMzbCollision } from './CollisionParser'
 export { parseDatFile, parseSkeletonDat, hasAnimations, readFootSound } from './DatFile'

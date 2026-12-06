@@ -4050,6 +4050,49 @@ rather than solved.
         about 18 s); each still "matches the game's map page 1 for the part".
       - Not cached across restarts, and a failed search is cached too, so a
         zone that doesn't fit only pays the long search once a session.
+    - **Outpost marks place the jungles, 2026-12-05 (uncommitted).** The
+      jungle pages draw trees wider than the paths, so the outline fit found
+      their scale (87a1c21) but not their place: every NPC a square out.
+      A field page with a conquest outpost puts a small solid red dot (3 x 3)
+      at the end of its "Outpost" pointer, where the outpost's guards stand.
+      Draw now finds it (mapAlign `outpostDots`: red clumps of 6+ pixels
+      inside the grid) and moves a whole-zone fit so the nearest guard
+      (", R.K." / ", I.M." / ", W.W.") stands on it (`snapToOutpost`); the
+      HUD adds "placed by its outpost mark".
+      - Only a page with exactly one red dot and a guard within one square
+        of it: towns mark other things in red (3 to 28 marks), and Port
+        Windurst has a guard 32 px from one.
+      - Sweep of all 232 zones with pages (`window.__outpost`, scratchpad
+        outsweep.cjs / outan.cjs): 13 snap. 11 already fit and move 3 px or
+        less (West Ronfaure 2.1, Valkurm 1.9, Pashhow 1.8...), a check of
+        the fit as much as a fix. Yhoator moves 19 px left and 11 up,
+        Yuhtunga 22 left and 2 down. Wiki NPC squares: Yhoator 0 -> 3 of 4,
+        Yuhtunga 0 -> 3 of 3.
+      - Many outpost zones' pages have no dot this finds (Beaucedine, Qufim,
+        Xarcabard, the [S] fields, Lufaise): they keep the outline fit.
+      - Yahse Hunting Grounds (no outposts in Adoulin) is still out. Its
+        NPCs want about 15 right and 30 up, but there its trails stop well
+        short of the three southern exits, which the unshifted fit reaches.
+        Left as is.
+      - Tried and dropped: scoring our ground on the page's light paper
+        (the jungle paths are light between tree clumps). It points the
+        right way on the jungles but moves West Ronfaure 24 px, Valkurm and
+        Port Jeuno too. The game's own world-to-map table is in
+        FFXiMain.dll (ximap's TECHNICAL.md, MIT: 14-byte records, zone, map,
+        scale, offsets), but that file is packed in this install (.text has
+        no raw bytes), and unpacking it is off the table.
+      - **Found on the way, for later: zone lines.** Zone DAT blocks of type
+        0x36 begin "RID": a count at +0x38, then 0x40-byte records from
+        +0x40 with a position (+8, +12, +16), box size (+0x20..+0x28), a
+        4-character id (+0x2C) and, on the bigger box of each pair, the
+        destination's id (+0x30). Yhoator's `f_yu` block: 24 records,
+        z3g0..z3gn, the west four leading to Yuhtunga's z3f5..z3fb (and
+        Yuhtunga's lead back), z5p* the Cauldron, z4f* the Temple. Another
+        RID block (`fs_1`, ids f3g*) has big boxes by water: likely fishing
+        areas. The page's exit arrows are drawn loosely (Yahse's three are
+        spaced the wrong way round), so they don't place a map, but exits
+        could be drawn on ours. Census: `window.__blocks`,
+        `window.__blockBytes(root, path, type)`.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

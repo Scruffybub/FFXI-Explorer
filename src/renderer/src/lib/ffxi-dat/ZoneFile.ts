@@ -967,3 +967,13 @@ function parsePath(buffer: ArrayBuffer, start: number, len: number): ZoneSound['
   }
   return segments.length ? { points, segments } : null
 }
+
+/** Census: the file's blocks as type, directory/name and length (diagnostic). */
+export function blockList(buffer: ArrayBuffer): string[] {
+  return parseBlockChain(new DatReader(buffer)).map(b => `${b.type.toString(16)} ${(b as { dir?: string }).dir ?? ''}/${String(b.name).replace(/\0/g, '').trim()} ${b.dataLength}`)
+}
+
+/** Census: the raw bytes of every block of one type (diagnostic). */
+export function blockBytes(buffer: ArrayBuffer, type: number): { name: string; bytes: number[] }[] {
+  return parseBlockChain(new DatReader(buffer)).filter(b => b.type === type).map(b => ({ name: String(b.name).replace(/\0/g, '').trim(), bytes: Array.from(new Uint8Array(buffer, b.dataOffset, b.dataLength)) }))
+}
