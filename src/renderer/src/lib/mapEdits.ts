@@ -144,7 +144,7 @@ export interface EditDraft { route?: [number, number][]; ink?: { mode: 'draw' | 
  * Draws labels, routes and markers over a composed page (2D context in page
  * pixels). `s` is the page's longer side, which sizes everything.
  */
-export function drawEditOverlay(ctx: CanvasRenderingContext2D, f: PageFrame, edits: MapEdits, style: MapStyle, s: number, draft: EditDraft = {}, exits: { x: number; z: number; name: string; label: boolean }[] = []) {
+export function drawEditOverlay(ctx: CanvasRenderingContext2D, f: PageFrame, edits: MapEdits, style: MapStyle, s: number, draft: EditDraft = {}, exits: { x: number; z: number; name: string; label: boolean; dir?: [number, number] }[] = []) {
   const parch = style === 'parchment'
   const ink = parch ? 'rgb(86,52,26)' : 'rgb(40,40,48)'
   const halo = parch ? 'rgba(236,222,180,0.9)' : 'rgba(252,251,248,0.9)'
@@ -195,13 +195,19 @@ export function drawEditOverlay(ctx: CanvasRenderingContext2D, f: PageFrame, edi
     ctx.restore()
   }
 
-  // The zone's own exits (lib/zoneExits): the exit mark, and the zone it
-  // leads to beside one of each group. Under the player's own markers.
+  // The zone's own exits (lib/zoneExits): an arrow the way out, as the
+  // game's pages draw them, and past its tip the zone it leads to (one of
+  // each group). Under the player's own markers.
   const mr = s * 0.011
   for (const e of exits) {
     const [x, y] = toPage(f, e.x, e.z)
-    markerGlyph(ctx, 'exit', x, y, mr * 0.85, parch)
-    if (e.label) text(ctx, e.name, x + mr * 1.4, y, s * 0.012, ink, halo, 'left', parch, false)
+    const [dx, dy] = e.dir ? [e.dir[0], -e.dir[1]] : [1, 0]
+    exitArrow(ctx, x, y, dx, dy, mr, style)
+    if (!e.label) continue
+    // Past the tip: left or right of it, or above or below it when the arrow points mostly up or down.
+    const tx = x + dx * mr * 2.1, ty = y + dy * mr * 2.1, px = s * 0.012
+    if (Math.abs(dx) >= 0.5) text(ctx, e.name, tx + Math.sign(dx) * mr * 0.4, ty, px, ink, halo, dx > 0 ? 'left' : 'right', parch, false)
+    else text(ctx, e.name, tx, ty + Math.sign(dy) * px * 0.9, px, ink, halo, 'center', parch, false)
   }
 
   // Markers, with their notes beside them.
@@ -244,6 +250,32 @@ function selection(ctx: CanvasRenderingContext2D, x: number, y: number, r: numbe
   ctx.lineWidth = 2
   ctx.setLineDash([5, 4])
   ctx.strokeRect(x - r, y - r, r * 2, r * 2)
+  ctx.restore()
+}
+
+/** An exit: an arrow from (x, y) along (dx, dy) (page, unit), in the exit marker's green; black on white for colouring in. */
+function exitArrow(ctx: CanvasRenderingContext2D, x: number, y: number, dx: number, dy: number, r: number, style: MapStyle) {
+  const parch = style === 'parchment', outline = style === 'outline'
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.rotate(Math.atan2(dy, dx))
+  // Shaft from just behind the line to the head; the head past it.
+  const w = r * 0.32, len = r * 2, head = r * 0.9
+  ctx.beginPath()
+  ctx.moveTo(-r * 0.4, -w)
+  ctx.lineTo(len - head, -w)
+  ctx.lineTo(len - head, -r * 0.8)
+  ctx.lineTo(len, 0)
+  ctx.lineTo(len - head, r * 0.8)
+  ctx.lineTo(len - head, w)
+  ctx.lineTo(-r * 0.4, w)
+  ctx.closePath()
+  ctx.fillStyle = outline ? '#fff' : parch ? 'rgb(70,120,60)' : 'rgb(50,150,80)'
+  ctx.strokeStyle = outline ? '#000' : parch ? 'rgb(70,42,20)' : 'rgb(30,30,36)'
+  ctx.lineWidth = Math.max(1.5, r / 5)
+  ctx.lineJoin = 'round'
+  ctx.fill()
+  ctx.stroke()
   ctx.restore()
 }
 

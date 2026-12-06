@@ -978,8 +978,14 @@ export function blockBytes(buffer: ArrayBuffer, type: number): { name: string; b
   return parseBlockChain(new DatReader(buffer)).filter(b => b.type === type).map(b => ({ name: String(b.name).replace(/\0/g, '').trim(), bytes: Array.from(new Uint8Array(buffer, b.dataOffset, b.dataLength)) }))
 }
 
-/** A zone line: its id, the id of the line it leads to (in the other zone's file), and where it stands (DAT x, y, z). */
-export interface ZoneLine { id: string; to: string; x: number; y: number; z: number }
+/**
+ * A zone line: its id, the id of the line it leads to (in the other zone's
+ * file), where it stands (DAT x, y, z), its turn about the vertical (yaw,
+ * radians) and its box (x, y, z sizes before the turn). The box is thin
+ * across the way through: thin in z at yaw 0 is crossed going north or
+ * south (Bastok Markets' Port Bastok and Mines lines both).
+ */
+export interface ZoneLine { id: string; to: string; x: number; y: number; z: number; yaw: number; box: [number, number, number] }
 
 /**
  * The zone's exits (2026-12-05). Blocks of type 0x36 whose data reads "RID"
@@ -988,7 +994,11 @@ export interface ZoneLine { id: string; to: string; x: number; y: number; z: num
  * (+0x20..+0x28) and a 4-character id (+0x2C). Zone lines' ids start with
  * "z" and come in pairs, a small box and a bigger one; the bigger carries
  * at +0x30 the id of the line it leads to, which stands in the other zone's
- * own file (Yhoator's z3g0 -> z3f5, Yuhtunga's). Only those are returned.
+ * own file (Yhoator's z3g0 -> z3f5, Yuhtunga's). The small box of the pair
+ * (no destination, `to` empty) stands 3-6 units inside the big one, so the
+ * two give the way out (Bastok Markets' four, San d'Oria's three, all
+ * Yhoator's: 804 of 845 exits have one within 12 units). Every "z" line is
+ * returned.
  * Other ids: "_" doors, "f" (big boxes by water: fishing), "e", "m", "@".
  */
 export function parseZoneLines(buffer: ArrayBuffer): ZoneLine[] {
@@ -1003,8 +1013,11 @@ export function parseZoneLines(buffer: ArrayBuffer): ZoneLine[] {
       const o = 0x40 + i * 0x40
       if (o + 0x40 > u.length) break
       const id = id4(u, o + 0x2c), to = id4(u, o + 0x30)
-      if (id[0] !== 'z' || to.length !== 4) continue
-      out.push({ id, to, x: v.getFloat32(o + 8, true), y: v.getFloat32(o + 12, true), z: v.getFloat32(o + 16, true) })
+      if (id[0] !== 'z') continue
+      out.push({
+        id, to, x: v.getFloat32(o + 8, true), y: v.getFloat32(o + 12, true), z: v.getFloat32(o + 16, true),
+        yaw: v.getFloat32(o + 0x18, true), box: [v.getFloat32(o + 0x20, true), v.getFloat32(o + 0x24, true), v.getFloat32(o + 0x28, true)],
+      })
     }
   }
   return out

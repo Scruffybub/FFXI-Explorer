@@ -4124,9 +4124,24 @@ rather than solved.
         Yuhtunga), Bastok Markets (Port Bastok, Metalworks, South Gustaberg,
         Mines), Dho Gates page 1 (Cirdas Caverns, Foret de Hennetiel x2,
         Marjami Ravine).
-      - Not done: arrows pointing the way out (the record has a rotation at
-        +0x18, unused), names that dodge each other, the outline style's
-        exit marks are green like the others.
+      - Not done: names that dodge each other.
+    - **Exit arrows, 2026-12-05 (uncommitted).** Exits are drawn as arrows
+      the way out, as the game's pages draw them, with the name past the
+      tip (left of a west arrow, below a south one); green with dark edges,
+      white with black on the outline style.
+      - The way out: each exit is a pair of boxes, the big one with the
+        destination and a small one 3-6 units inside it, so small -> big
+        points out. Checked against Bastok Markets' four (Mines south, South
+        Gustaberg south-west, Port Bastok north, Metalworks west), San
+        d'Oria's three and Yhoator's twelve. 804 of 845 exits have a small
+        box within 12 units. `parseZoneLines` now returns every "z" line
+        (`to` empty on the small ones), and `walkableSeeds` takes them all.
+      - The other 41: the box is thin across the way through (thin in z at
+        yaw 0; yaw at +0x18, turning local z to (sin, cos)), and of its two
+        senses the one with less floor at the line's height over 60 units
+        is out; failing that, away from the middle of the reachable ground
+        (`wayOut`). The floor test alone was wrong on 3 of Yhoator's 12
+        (doors in the Temple's gatehouses), hence the pair first.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
