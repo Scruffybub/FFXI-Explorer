@@ -4050,7 +4050,7 @@ rather than solved.
         about 18 s); each still "matches the game's map page 1 for the part".
       - Not cached across restarts, and a failed search is cached too, so a
         zone that doesn't fit only pays the long search once a session.
-    - **Outpost marks place the jungles, 2026-12-05 (uncommitted).** The
+    - **Outpost marks place the jungles, 2026-12-05 (3ee5616).** The
       jungle pages draw trees wider than the paths, so the outline fit found
       their scale (87a1c21) but not their place: every NPC a square out.
       A field page with a conquest outpost puts a small solid red dot (3 x 3)
