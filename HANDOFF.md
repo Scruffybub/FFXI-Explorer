@@ -4142,7 +4142,7 @@ rather than solved.
         is out; failing that, away from the middle of the reachable ground
         (`wayOut`). The floor test alone was wrong on 3 of Yhoator's 12
         (doors in the Temple's gatehouses), hence the pair first.
-    - **Exit names dodge, 2026-12-05 (uncommitted).** Each name takes the
+    - **Exit names dodge, 2026-12-05 (cc29b97).** Each name takes the
       first free spot of six round its arrow (past the tip first, then the
       tip's two other sides, then beside the arrow's foot); free means off
       the other arrows, the names already placed, the player's markers, the
