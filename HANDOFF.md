@@ -4093,7 +4093,7 @@ rather than solved.
         spaced the wrong way round), so they don't place a map, but exits
         could be drawn on ours. Census: `window.__blocks`,
         `window.__blockBytes(root, path, type)`. Drawn since: next entry.
-    - **Exits on drawn maps, 2026-12-05 (uncommitted).** Every drawn map
+    - **Exits on drawn maps, 2026-12-05 (9b1fc96).** Every drawn map
       marks the zone's exits with the edit layer's exit mark (the arch) and
       the name of the zone each leads to; "Exits (n)" beside Save PNG turns
       them off. They draw on the overlay and into Save PNG but aren't edits:
