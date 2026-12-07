@@ -4193,7 +4193,7 @@ rather than solved.
         over ~18 near them, then the round-scale search did them again).
         Results identical on a 9-zone sweep; on its own no faster: the
         time was the free-scale whole-zone searches and the land fit.
-    - **Workers let go after each Draw, 2026-12-06 (uncommitted).** Each
+    - **Workers let go after each Draw, 2026-12-06 (16a02bf).** Each
       fit worker kept the last 48 maps and pages it was sent (a zone map
       is ~10 MB), so 8 workers could hold several GB across a session.
       Now fitJobs ends by telling every worker to clear (`clear: true`)
