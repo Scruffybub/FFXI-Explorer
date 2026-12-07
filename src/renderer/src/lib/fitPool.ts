@@ -13,7 +13,7 @@ import FitWorker from './fitWorker?worker&inline'
 /** The parts of a ZoneMap the fit reads. */
 export type FitMap = Pick<ZoneMap, 'width' | 'height' | 'bounds' | 'scale' | 'pad' | 'reach' | 'ink'>
 export interface FitPage { width: number; height: number; rgba: ArrayLike<number> }
-export interface FitRequest { id: number; mapKey: string; pageKey: string; map?: FitMap; page?: FitPage; opts?: { standardOnly?: boolean } }
+export interface FitRequest { clear?: boolean; id: number; mapKey: string; pageKey: string; map?: FitMap; page?: FitPage; opts?: { standardOnly?: boolean } }
 
 /** One try: a map (drawn when first needed) on a page. Keys name them for the workers' caches. */
 export interface FitJob { mapKey: string; map: () => ZoneMap; pageKey: string; page: FitPage; opts?: { standardOnly?: boolean } }
@@ -102,5 +102,7 @@ export async function fitJobs(jobs: FitJob[], opts: { stop?: (a: Alignment, i: n
     }
     pump()
   })
+  // The workers let go of this search's maps and pages (keys are per Draw).
+  for (const slot of s) { slot.w.postMessage({ clear: true, id: 0, mapKey: '', pageKey: '' } satisfies FitRequest); slot.maps.clear(); slot.pages.clear() }
   return out
 }

@@ -4193,6 +4193,27 @@ rather than solved.
         over ~18 near them, then the round-scale search did them again).
         Results identical on a 9-zone sweep; on its own no faster: the
         time was the free-scale whole-zone searches and the land fit.
+    - **Workers let go after each Draw, 2026-12-06 (uncommitted).** Each
+      fit worker kept the last 48 maps and pages it was sent (a zone map
+      is ~10 MB), so 8 workers could hold several GB across a session.
+      Now fitJobs ends by telling every worker to clear (`clear: true`)
+      and forgets what each was sent; keys are per Draw, so nothing was
+      reused across Draws anyway.
+      - **Every-zone Draw sweep** (Draw: clean, or "Draw one from the
+        zone", on all 285 zones in one session of the dev build): no
+        errors. 164 fit a whole page (13 of them placed by the outpost
+        mark), 21 fit by a part, 14 boats/airships keep their own grid
+        (route maps), 53 zones have no game map (arenas, Cloisters,
+        Dynamis [D], etc.; 1-3 s each), and 33 found no fit (Den of
+        Rancor, Sea Serpent Grotto, Onzozo, Monastic Cavern, Boyahda
+        Tree, the Promyvions, the Remnants, Pso'Xja, Hu'Xzoi, Ru'Hmet,
+        Ceizak, Cirdas [U], Outer Ra'Kaznar [U], ...). Median 10.6 s,
+        slowest Shrine of Ru'Avitau 37 s; 44 min for the 232 with pages.
+        Main heap held at 177-304 MB; the app's processes were 1.5 GB
+        after the 232 and 0.9 GB after the 53 more (GC, no growth).
+      - The zone list has two "Ship bound for Mhaura" (221, and 228 the
+        pirates' crossing) and two "Ship bound for Selbina" (220, 227):
+        same names, so they can't be told apart in the list.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

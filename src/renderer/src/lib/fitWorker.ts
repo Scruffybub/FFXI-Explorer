@@ -20,6 +20,8 @@ function keep<T>(m: Map<string, T>, key: string, v: T) {
 
 self.onmessage = (e: MessageEvent<FitRequest>) => {
   const q = e.data
+  // A search over: what it sent is let go (a zone map is ~10 MB).
+  if (q.clear) { maps.clear(); pages.clear(); return }
   try {
     if (q.map) keep(maps, q.mapKey, q.map)
     if (q.page) keep(pages, q.pageKey, q.page)
