@@ -4214,6 +4214,12 @@ rather than solved.
       - The zone list has two "Ship bound for Mhaura" (221, and 228 the
         pirates' crossing) and two "Ship bound for Selbina" (220, 227):
         same names, so they can't be told apart in the list.
+    - **Pirate ships named, 2026-12-06 (uncommitted).** zone-seed-data.csv
+      rows 227 and 228 are now "Ship bound for Selbina (Pirates)" and
+      "Ship bound for Mhaura (Pirates)" (LandSandBoat's names for those
+      ids, zone-music.json). Nothing looks a zone up by name (music,
+      weather, scenes, exits all go by id); no other names repeat apart
+      from 11 rows with no name.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
