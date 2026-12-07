@@ -4220,6 +4220,34 @@ rather than solved.
       ids, zone-music.json). Nothing looks a zone up by name (music,
       weather, scenes, exits all go by id); no other names repeat apart
       from 11 rows with no name.
+    - **Zones with no reachable ground, 2026-12-06 (uncommitted).** 23
+      zones drew with 0% reachable (the sweep above). Two causes:
+      - **Ceizak Battlegrounds:** 234 collision triangles ten million
+        units out (z -9.9e6; the zone spans +-600), 21 of them floor,
+        framed the page round them: a 263-pixel sliver at 0.00 px/unit.
+        mapMaker now leaves out any triangle past 50,000 units (`FAR`,
+        `stray()`) in drawZoneMap and seedIslands. A probe of every
+        zone's collision found none past 20,000 elsewhere. Ceizak now
+        fits the game's map (outlines, 44%) and matches it by eye: the
+        three paths to Yahse at F/H/J 5, Western Adoulin at K7, the sea.
+      - **No seeds:** no NPC posts, spawns or exits in the data
+        (Ruhotz Silvermines, Hall of Transference, Cirdas Caverns [U],
+        the Assault areas, Dynamis [D], ...), so every floor counted as
+        reachable. walkableSeeds (MapViewer) now falls back to the
+        zone's positioned marks (doors, event points: npc-marks.json)
+        and cutscene actors, kept only if their islands cover at least
+        20% of the floor by area (`MARKS_SHARE`, `seedShare()` in
+        mapMaker). Below that they sit on a corner (Rala Waterways [U]
+        1.4%, Mamool Ja Training Grounds 9.9%, Monarch Linn 3.9%, Mount
+        Kamihr 2.2%), and the page framed the corner: Rala and Mamool Ja
+        lost their fit at 25% before the threshold.
+      - Redrawn, all 23: 12 now reach 38-80% of their ground; every one
+        that fit before fits the same page at the same scale (fit a few
+        points lower, the frame being tighter); the rest unchanged.
+      - Still no fit: Ruhotz Silvermines and Cirdas Caverns [U] have 18
+        pages, each a small piece of the mine (a mission area), and the
+        whole-zone drawing matches none; Hall of Transference is three
+        separate halls on 3 pages; Outer Ra'Kaznar [U] has no marks.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

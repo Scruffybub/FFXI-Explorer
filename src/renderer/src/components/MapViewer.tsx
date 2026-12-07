@@ -3,30 +3,48 @@ import { blockBytes, blockList, parseMinimapDat, parseZoneLines, type ZoneLine, 
 import { renderZoneTopDown, texturedGround } from '../lib/mapTexture'
 import { mergeRooms, roomFileIds } from '../lib/zoneRooms'
 import { fileIdPath } from '../lib/fileTable'
-import { drawZoneMap, seedIslands, seedLevels, type MapStyle, type Seed, type ZoneMap } from '../lib/mapMaker'
+import { drawZoneMap, seedIslands, seedLevels, seedShare, type MapStyle, type Seed, type ZoneMap } from '../lib/mapMaker'
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { blankParchment, parchmentFromImage, type Parchment } from '../lib/mapParchment'
 import { fitJobs, type FitJob } from '../lib/fitPool'
 import { alignToGameMap, confirmByOutpost, gameFootprint, gameLandMask, outpostDots, snapToOutpost, toGamePage, type Alignment } from '../lib/mapAlign'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
-import { npcNames, npcStations } from '../lib/npcStations'
+import { npcMarks, npcNames, npcStations, sceneActors } from '../lib/npcStations'
 import { exitsOnMap, zoneExits, type ZoneExit } from '../lib/zoneExits'
 import { mobSpawns } from '../lib/mobSpawns'
 
 /**
  * Places known to be walkable, for the map maker's reachable ground: NPC
- * posts, monster spawn areas and the zone's own exits (raw DAT x, y, z).
+ * posts, monster spawn areas and the zone's own exits (raw DAT x, y, z);
+ * failing those, its doors and event points.
  * Exits reach the quiet paths no one stands on (Yhoator's way to Den of
  * Rancor, 2026-12-05).
  */
-function walkableSeeds(zoneId: number, lines: { x: number; y: number; z: number }[] = []): [number, number, number][] {
+/** The least share of the floor stand-in seeds must reach (walkableSeeds). */
+const MARKS_SHARE = 0.2
+function walkableSeeds(zoneId: number, lines: { x: number; y: number; z: number }[], col: ParsedCollision): [number, number, number][] {
   const out: [number, number, number][] = []
   for (const l of lines) out.push([l.x, l.y, l.z])
   for (const s of npcStations(zoneId)) out.push([s[1], s[2], s[3]])
   const mobs = mobSpawns(zoneId)
   for (const r of mobs.r) for (let i = 0; i + 2 < r.length; i += 3) out.push([r[i], r[i + 1], r[i + 2]])
   for (const m of mobs.m) if (Array.isArray(m[2])) out.push([m[2][0], m[2][1], m[2][2]])
+  // With none of those (Ruhotz Silvermines, Hall of Transference, Cirdas
+  // Caverns [U]: no NPC posts, spawns or exits in the data, 2026-12-06), the
+  // doors, event points and cutscene actors the zone places stand in, if
+  // they reach a fair share of the floor: in some zones they stand on a
+  // corner of it, and the page then framed only that corner (Rala Waterways
+  // [U] and Mamool Ja Training Grounds lost their fit; with no seeds, every
+  // floor counts as reachable).
+  if (!out.length) {
+    const marks: [number, number, number][] = []
+    for (const m of npcMarks(zoneId)) if (m[4] !== -1) marks.push([m[1], m[2], m[3]])
+    for (const a of sceneActors(zoneId)) if (a[4] !== -1) marks.push([a[1], a[2], a[3]])
+    const share = seedShare(col, marks)
+    if (CENSUS) console.log(`fallback seeds ${zoneId}: ${marks.length} reach ${(share * 100).toFixed(1)}%`)
+    if (share >= MARKS_SHARE) return marks
+  }
   return out
 }
 import { ZONES, type ZoneEntry } from '../lib/zoneList'
@@ -171,7 +189,7 @@ async function mapSweep(ffxiPath: string, zoneId: number, thumb = false, npcs: [
     try { lines = parseZoneLines(buf) } catch { /* no exits */ }
   } catch (e) { return { id: zoneId, name: zone.name, status: 'readerror', error: String(e) } }
   if (!col) return { id: zoneId, name: zone.name, status: 'nocol' }
-  const seeds = walkableSeeds(zone.id, lines)
+  const seeds = walkableSeeds(zone.id, lines, col)
   let map: ZoneMap
   try { map = drawZoneMap(col, { style: 'clean', seeds, deepWater: true }) } catch (e) { return { id: zoneId, name: zone.name, status: 'drawerror', error: String(e) } }
   const tDraw = performance.now() - t0
@@ -282,7 +300,7 @@ async function mapReach(ffxiPath: string, zoneId: number) {
   if (!zone) return null
   const col = parseZoneCollision(await window.ffxi.readDat(ffxiPath, zone.modelPath))
   if (!col) return { id: zoneId, name: zone.name, nocol: true }
-  const m = drawZoneMap(col, { style: 'clean', seeds: walkableSeeds(zone.id), maxSize: 768 })
+  const m = drawZoneMap(col, { style: 'clean', seeds: walkableSeeds(zone.id, [], col), maxSize: 768 })
   return { id: zoneId, name: zone.name, reachable: +m.reachable.toFixed(3), deepWater: m.deepWater }
 }
 if (CENSUS) Object.assign(window, { __blockBytes: async (root: string, path: string, t: number) => blockBytes(await window.ffxi.readDat(root, path), t), __blocks: async (root: string, path: string) => blockList(await window.ffxi.readDat(root, path)), __mapReach: mapReach, __mapSweep: mapSweep, __mapZones: () => ZONES.map(z => [z.id, z.name, z.mapPaths.length, z.mapPaths]) })
@@ -445,7 +463,7 @@ export default function MapViewer({
       if (!col) throw new Error('This zone has no collision data to draw from.')
       // Let the "Drawing" state paint before the work blocks the thread.
       await new Promise(r => setTimeout(r, 30))
-      const seeds = walkableSeeds(zone.id, cached.lines)
+      const seeds = walkableSeeds(zone.id, cached.lines, col)
       const route = ROUTE_MAP_ZONES.has(zone.id)
       const all = load.status === 'ready' && !route ? load.pages : []
       // The draw the fit is found from counts deep water as ground (the

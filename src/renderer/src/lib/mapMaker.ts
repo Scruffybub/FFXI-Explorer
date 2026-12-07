@@ -84,6 +84,21 @@ const STEEP = 0.8
 const TESTF = () => (typeof window !== "undefined" ? (window as unknown as { __mapTest?: { steep?: number; size?: number } }).__mapTest : undefined)
 /** Collision this upright (normal Y under it) is wall: it blocks the reachable fill and is inked. */
 const WALL = 0.35
+
+/**
+ * World units past which a triangle is a stray, not part of the zone: Ceizak
+ * Battlegrounds has 234 triangles ten million units out (the rest spans
+ * +-600; no other zone has any past 20,000), which framed the page round
+ * them and left the zone a sliver (2026-12-06). Strays are neither floor nor wall.
+ */
+const FAR = 50000
+function stray(v: Float32Array, ix: Uint32Array, t: number): boolean {
+  for (let k = 0; k < 3; k++) {
+    const p = ix[t * 3 + k] * 3
+    if (Math.abs(v[p]) > FAR || Math.abs(v[p + 1]) > FAR || Math.abs(v[p + 2]) > FAR) return true
+  }
+  return false
+}
 /** Objects no wider than this (world units) standing in grass are plants, left out. */
 const PLANT = 8
 /** The cell size (world units) the ground round an object is judged over. */
@@ -191,6 +206,7 @@ export function drawZoneMap(col: ParsedCollision, opts: {
   const all: Bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
   let floors = 0
   for (let t = 0; t < triangles; t++) {
+    if (stray(v, ix, t)) continue
     const ny = col.normalY ? col.normalY[t] : geometricNormalY(v, ix, t)
     if (ny < -FLOOR) {
       kind[t] = 1
@@ -686,10 +702,25 @@ function seedRoots(col: ParsedCollision, kind: Uint8Array, seeds: Seed[], deepWa
  * its own page (the map sweep, 2026-12-04).
  */
 export function seedIslands(col: ParsedCollision, seeds: Seed[], deepWater = false): { seeds: Seed[]; area: number }[] {
-  if (!seeds.length || !col.normalY) return []
+  return islandsOf(col, seeds, deepWater).islands
+}
+
+/**
+ * The share of the zone's floor (by area) the seeds' islands cover: 0 with
+ * no seeds. For seeds that only stand in (MapViewer walkableSeeds: doors and
+ * event points), which in some zones sit on a corner of it.
+ */
+export function seedShare(col: ParsedCollision, seeds: Seed[], deepWater = false): number {
+  const { islands, total } = islandsOf(col, seeds, deepWater)
+  return total ? islands.reduce((n, g) => n + g.area, 0) / total : 0
+}
+
+function islandsOf(col: ParsedCollision, seeds: Seed[], deepWater: boolean): { islands: { seeds: Seed[]; area: number }[]; total: number } {
+  if (!seeds.length || !col.normalY) return { islands: [], total: 0 }
   const v = col.vertices, ix = col.indices, T = ix.length / 3
   const kind = new Uint8Array(T)
   for (let t = 0; t < T; t++) {
+    if (stray(v, ix, t)) continue
     const ny = col.normalY[t]
     kind[t] = ny < -FLOOR ? 1 : Math.abs(ny) <= WALL ? 2 : ny < 0 ? 3 : 0
   }
@@ -697,14 +728,16 @@ export function seedIslands(col: ParsedCollision, seeds: Seed[], deepWater = fal
   const { roots, rootOf, floor } = seedRoots(col, kind, seeds, deepWater)
   const groups = new Map<number, { seeds: Seed[]; area: number }>()
   roots.forEach((r, k) => { if (r < 0) return; let g = groups.get(r); if (!g) { g = { seeds: [], area: 0 }; groups.set(r, g) } g.seeds.push(seeds[k]) })
+  let total = 0
   for (let t = 0; t < T; t++) {
     if (!floor(t)) continue
-    const g = groups.get(rootOf(t))
-    if (!g) continue
     const a = ix[t * 3] * 3, b = ix[t * 3 + 1] * 3, c = ix[t * 3 + 2] * 3
-    g.area += Math.abs((v[b] - v[a]) * (v[c + 2] - v[a + 2]) - (v[b + 2] - v[a + 2]) * (v[c] - v[a])) / 2
+    const area = Math.abs((v[b] - v[a]) * (v[c + 2] - v[a + 2]) - (v[b + 2] - v[a + 2]) * (v[c] - v[a])) / 2
+    total += area
+    const g = groups.get(rootOf(t))
+    if (g) g.area += area
   }
-  return [...groups.values()].sort((p, q) => q.area - p.area)
+  return { islands: [...groups.values()].sort((p, q) => q.area - p.area), total }
 }
 
 /**
