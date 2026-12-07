@@ -4270,6 +4270,22 @@ rather than solved.
         fit (the pieces-per-page instances, the multi-page dungeons, and
         single pages: Promyvions, Qulun Dome, Dragon's Aery, Hall of the
         Gods, Leafallia, Sealion's Den, Altar Room, Onzozo).
+    - **What's left, looked at 2026-12-06 (not changed):**
+      - Dragon's Aery: the game's page draws only the arena and a short
+        path; our reachable ground runs far along winding paths it leaves
+        out. Leafallia, Qulun Dome, Altar Room, Sealion's Den: the page
+        draws a small or partial plan of what we reach.
+      - Salvage Remnants: one seed each (an exit), so one floor (Zhayolm
+        17%) and no parts to try. Adding the marks there as for zones
+        with no seeds was tried and dropped: by seedShare they reach
+        0.2% of the floor, because the floor's pieces don't share
+        vertices (the mesh islands are tiny; the raster trace joins
+        them). A raster share would be the way, and their pages still
+        show one floor each.
+      - The pieces-per-page zones (Ruhotz, Cirdas [U], Nyzul, Ghoyu's,
+        Alzadaal) need a fit that places a page inside the drawing
+        (page ink covered by our ground), not one that matches the
+        drawing to the page as alignToGameMap does.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
