@@ -81,7 +81,7 @@ const LEDGE = 4
 /** Ground steeper than this (normal Y, about 37 degrees) can't be walked: rock. */
 const STEEP = 0.8
 /** Census experiments (window.__mapTest): steepness limit and page size. */
-const TESTF = () => (typeof window !== "undefined" ? (window as unknown as { __mapTest?: { steep?: number; size?: number } }).__mapTest : undefined)
+const TESTF = () => (typeof window !== "undefined" ? (window as unknown as { __mapTest?: { steep?: number; size?: number; noPlants?: boolean } }).__mapTest : undefined)
 /** Collision this upright (normal Y under it) is wall: it blocks the reachable fill and is inked. */
 const WALL = 0.35
 
@@ -561,7 +561,7 @@ function trace(col: ParsedCollision, kind: Uint8Array, b: Bounds, maxSize: numbe
  */
 function leaveOutPlants(col: ParsedCollision, kind: Uint8Array): number {
   const ids = col.objectId
-  if (!ids) return 0
+  if (!ids || TESTF()?.noPlants) return 0
   const v = col.vertices, ix = col.indices, n = kind.length
   // Each object's footprint, and its upright (wall) and floor area: the
   // ground itself is partly made of small pieces, so only objects that are
@@ -611,8 +611,33 @@ function leaveOutPlants(col: ParsedCollision, kind: Uint8Array): number {
     for (let k = 1; k < 10; k++) if (sum[k] > sum[best]) best = k
     if (best === 2) plants.add(id)
   }
-  for (let t = 0; t < n; t++) if (plants.has(ids[t])) kind[t] = 0
-  return plants.size
+  // An object whose floor joins another object's floor edge to edge is a
+  // tile of the ground, not a plant: caves and some jungles are built of
+  // small tiles with upright sides on grass (Monastic Cavern lost 3,679 and
+  // drew in fragments, Mamook and Dragon's Aery too, 2026-12-06). A trunk's
+  // top joins nothing. Forests keep their fits (West Ronfaure, Yhoator).
+  const q = 0.05, vk = new Map<string, number>(), vid = new Int32Array(v.length / 3).fill(-1)
+  const idOf = (i: number) => {
+    if (vid[i] >= 0) return vid[i]
+    const k = Math.round(v[i * 3] / q) + ',' + Math.round(v[i * 3 + 1] / q) + ',' + Math.round(v[i * 3 + 2] / q)
+    let r = vk.get(k); if (r === undefined) { r = vk.size; vk.set(k, r) }
+    return (vid[i] = r)
+  }
+  const edgeOwner = new Map<number, number>(), joined = new Set<number>()
+  for (let t = 0; t < n; t++) {
+    if (kind[t] !== 1) continue
+    for (let e = 0; e < 3; e++) {
+      const a = idOf(ix[t * 3 + e]), b = idOf(ix[t * 3 + (e + 1) % 3])
+      const key = a < b ? a * 4194304 + b : b * 4194304 + a
+      const o = edgeOwner.get(key)
+      if (o === undefined) edgeOwner.set(key, ids[t])
+      else if (o !== ids[t]) { if (plants.has(o)) joined.add(o); if (plants.has(ids[t])) joined.add(ids[t]) }
+    }
+  }
+  let left = 0
+  for (const id of plants) if (!joined.has(id)) left++
+  for (let t = 0; t < n; t++) if (plants.has(ids[t]) && !joined.has(ids[t])) kind[t] = 0
+  return left
 }
 
 /**

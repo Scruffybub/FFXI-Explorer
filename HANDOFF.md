@@ -4248,6 +4248,28 @@ rather than solved.
         pages, each a small piece of the mine (a mission area), and the
         whole-zone drawing matches none; Hall of Transference is three
         separate halls on 3 pages; Outer Ra'Kaznar [U] has no marks.
+    - **Ground tiles aren't plants, 2026-12-06 (uncommitted).**
+      leaveOutPlants took small, mostly-upright objects on grass for
+      trunks. Some caves and jungles are built of such tiles: Monastic
+      Cavern lost 3,679 and drew in fragments (no fit), Mamook 12,906
+      (part fit only), Dragon's Aery 436. Now an object whose floor
+      shares an edge with another object's floor (vertices to 0.05) is
+      ground and stays; a trunk's top joins nothing. `__mapTest.noPlants`
+      turns the filter off, for comparing.
+      - Tried and dropped: keeping only such objects' floor and leaving
+        out their sides (Crawlers' Nest's reach fell 76% -> 49%); a
+        zone-wide share of small objects (Mamook, a jungle, scores as
+        high as the caves that already fit).
+      - Every-zone sweep against the one before: none worse, no page
+        changed, no errors; fits move by 2 points at most. Better:
+        Monastic Cavern (fits, 38%), Mamook (whole page 1, 34%),
+        Crawlers' Nest (whole zone drawn, its second floor on page 16),
+        Riverne - Site #A01 (whole, same page and fit). West Ronfaure,
+        Yhoator and Aydeewa unchanged. Median Draw 10.6 -> 8.1 s.
+      - Now: 169 whole, 18 part, 53 no game map, 14 route maps, 31 no
+        fit (the pieces-per-page instances, the multi-page dungeons, and
+        single pages: Promyvions, Qulun Dome, Dragon's Aery, Hall of the
+        Gods, Leafallia, Sealion's Den, Altar Room, Onzozo).
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
