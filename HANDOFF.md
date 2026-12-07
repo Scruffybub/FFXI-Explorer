@@ -4220,7 +4220,7 @@ rather than solved.
       ids, zone-music.json). Nothing looks a zone up by name (music,
       weather, scenes, exits all go by id); no other names repeat apart
       from 11 rows with no name.
-    - **Zones with no reachable ground, 2026-12-06 (uncommitted).** 23
+    - **Zones with no reachable ground, 2026-12-06 (9263b5a).** 23
       zones drew with 0% reachable (the sweep above). Two causes:
       - **Ceizak Battlegrounds:** 234 collision triangles ten million
         units out (z -9.9e6; the zone spans +-600), 21 of them floor,
