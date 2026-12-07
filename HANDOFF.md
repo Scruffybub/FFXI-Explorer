@@ -4248,7 +4248,7 @@ rather than solved.
         pages, each a small piece of the mine (a mission area), and the
         whole-zone drawing matches none; Hall of Transference is three
         separate halls on 3 pages; Outer Ra'Kaznar [U] has no marks.
-    - **Ground tiles aren't plants, 2026-12-06 (uncommitted).**
+    - **Ground tiles aren't plants, 2026-12-06 (a8a875c).**
       leaveOutPlants took small, mostly-upright objects on grass for
       trunks. Some caves and jungles are built of such tiles: Monastic
       Cavern lost 3,679 and drew in fragments (no fit), Mamook 12,906
