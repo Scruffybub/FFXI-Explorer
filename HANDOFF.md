@@ -4360,7 +4360,7 @@ rather than solved.
           middle square. Its collision shares the Keep's coordinates; the
           Keep's fit (s 0.4, ox 272.1, oy 256.45) puts the room in that
           square (overlay checked). Built in (SHIPPED) for all four pages.
-    - **Ryan's hand line-ups built in, 2026-12-08 (uncommitted).** He lined
+    - **Ryan's hand line-ups built in, 2026-12-08 (51cb366).** He lined
       up all 22 remaining zones (83 pages). Each was checked two ways:
       - Drawn in the app on its line-up and laid on the game page (scratchpad
         checkall.sh + overlay3, zoomed sheets with ntile.cjs, a PNG tiler
