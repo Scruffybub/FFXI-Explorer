@@ -136,6 +136,11 @@ Views are remembered for each zone.
 **Area maps** — the game's own parchment maps, in **Models → Maps**. 191 zones
 have them, dungeons a page per floor, and any of them can be saved as a PNG.
 
+**Map maker** — **Draw** a plan of any zone from the ground you can walk on,
+lined up square for square with the game's own map page, in clean, parchment,
+textured or outline looks, with the zone's exits marked. Add your own labels,
+markers, routes and walls, export them to share, and save the page as a PNG.
+
 **Zone weather** — the game's own skies, sun, moon, stars, clouds, rain, snow,
 fog and time-of-day lighting, in any of a zone's weathers, read from its
 environment data. Desert heat and fires bend the air behind them.
