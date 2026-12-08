@@ -4314,7 +4314,7 @@ rather than solved.
         each try to `window.__pieceLog`.
       - Now: 169 whole, 18 part, 8 piece, 53 no game map, 14 route maps,
         23 no fit.
-    - **Line up by hand, 2026-12-07 (uncommitted; Ryan's idea).** A "Line
+    - **Line up by hand, 2026-12-07 (8ac5e86; Ryan's idea).** A "Line
       up by hand" button on a drawn map (not route maps) opens MapLineUp:
       the game's page (shown 2x) with the whole zone, drawn clean and
       unframed, laid over it as blue outlines or the drawing, with a
