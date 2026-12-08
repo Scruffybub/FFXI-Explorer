@@ -50,9 +50,10 @@ export interface Alignment {
   /**
    * How it was found: 'land' (our walkable ground over the game's painted
    * land, fields), 'outline' (our outline over the game's ink, towns) or
-   * 'piece' (the page's drawing placed in ours: placePiece).
+   * 'piece' (the page's drawing placed in ours: placePiece) or 'hand'
+   * (lined up by hand: handAlignment).
    */
-  method: 'land' | 'outline' | 'piece'
+  method: 'land' | 'outline' | 'piece' | 'hand'
   /** Whether the scale was snapped to the field maps' one (FIELD_SCALE). */
   snapped: boolean
   /** Its score, 0-1: overlap (land) or how well the outlines agree both ways (outline). */
@@ -413,7 +414,8 @@ export function placePiece(map: ZoneMap, page: PageIn): Alignment | null {
  */
 export function pieceCover(map: ZoneMap, page: PageIn, a: Alignment): number {
   const W = page.width, foot = readPage(page).drawing.pieces
-  const dReach = distanceMap(map.reach, map.width, map.height, 60)
+  let dReach = reachDistances.get(map)
+  if (!dReach) reachDistances.set(map, dReach = distanceMap(map.reach, map.width, map.height, 60))
   const tol = PIECE_NEAR * map.scale / a.s
   let n = 0, on = 0
   for (let i = 0; i < foot.length; i += 3) {
@@ -427,6 +429,21 @@ export function pieceCover(map: ZoneMap, page: PageIn, a: Alignment): number {
   return n ? on / n : 0
 }
 export { PIECE_COVER }
+/** pieceCover's distances to a map's reachable ground, kept for the hand line-up's live score. */
+const reachDistances = new WeakMap<ZoneMap, Float32Array>()
+
+/**
+ * A line-up made by hand (MapLineUp): scale s and offset ox, oy on the
+ * page, as toGamePage reads them, with the page's grid and the frame it
+ * gives. Trusted as it is: whoever lined it up looked.
+ */
+export function handAlignment(page: PageIn, s: number, ox: number, oy: number): Alignment {
+  const grid = readPage(page).grid, inner = grid.cell * CELLS
+  return {
+    s, ox, oy, method: 'hand', snapped: false, fit: 1, onDrawn: 1, onRose: 0, ok: true, grid,
+    frame: { minX: (grid.x0 - ox) / s, maxX: (grid.x0 + inner - ox) / s, maxZ: (oy - grid.y0) / s, minZ: (oy - grid.y0 - inner) / s },
+  }
+}
 
 /** Share of our reachable ground that lands on `foot` (game page pixels) at scale s, offset ox, oy. */
 function coverage(map: ZoneMap, foot: Uint8Array, W: number, H: number, s: number, ox: number, oy: number): number {

@@ -4314,6 +4314,32 @@ rather than solved.
         each try to `window.__pieceLog`.
       - Now: 169 whole, 18 part, 8 piece, 53 no game map, 14 route maps,
         23 no fit.
+    - **Line up by hand, 2026-12-07 (uncommitted; Ryan's idea).** A "Line
+      up by hand" button on a drawn map (not route maps) opens MapLineUp:
+      the game's page (shown 2x) with the whole zone, drawn clean and
+      unframed, laid over it as blue outlines or the drawing, with a
+      see-through slider. Drag moves; the wheel scales round the pointer
+      (Shift: fine); arrows nudge 1 px (Shift 0.2), +/- scale round the
+      grid's middle; Esc cancels. The HUD shows the share of the page's
+      drawing on our ground (pieceCover, re-measured 250 ms after a move)
+      and the numbers. It starts from the current fit, the page's saved
+      line-up, or our ground fitted into the grid; page buttons carry the
+      numbers over to a page with none.
+      - Saved as three numbers a page (s, ox, oy as toGamePage) in the
+        app's data folder, `map-lineups.json`, keyed `zoneId|page path`
+        (lib/handLineups; IPC mapLineups:load/save). Method `'hand'`
+        (mapAlign `handAlignment`: the page's grid and its frame).
+      - Draw: the viewed page's hand line-up first (no search); else the
+        usual fits; else another page's hand line-up. The automatic result
+        is cached before that fallback, so a second Draw is quick (Cirdas
+        [U] 4 s). "Forget mine" removes it and the map is fitted again.
+      - To build Ryan's in: read his map-lineups.json, Draw each zone page
+        in the census build and check with the page overlay (scratchpad
+        overlay3), then copy the good ones into `SHIPPED` in
+        lib/handLineups.ts (a player's own for the same page wins).
+      - Tested in the dev app (Qulun Dome, Cirdas [U]): open, drag, wheel,
+        keys, save, the redraw, reopen as saved, forget, the other-page
+        fallback. The test file was deleted.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

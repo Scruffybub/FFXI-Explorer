@@ -7,7 +7,9 @@ import { drawZoneMap, seedIslands, seedLevels, seedShare, type MapStyle, type Se
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { blankParchment, parchmentFromImage, type Parchment } from '../lib/mapParchment'
 import { fitJobs, type FitJob } from '../lib/fitPool'
-import { alignToGameMap, confirmByOutpost, gameFootprint, gameLandMask, outpostDots, snapToOutpost, toGamePage, pieceCover, PIECE_COVER, type Alignment } from '../lib/mapAlign'
+import { alignToGameMap, confirmByOutpost, gameFootprint, gameLandMask, handAlignment, outpostDots, snapToOutpost, toGamePage, pieceCover, PIECE_COVER, type Alignment } from '../lib/mapAlign'
+import { lineupFor } from '../lib/handLineups'
+import MapLineUp from './MapLineUp'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
 import { npcMarks, npcNames, npcStations, sceneActors } from '../lib/npcStations'
@@ -403,6 +405,8 @@ export default function MapViewer({
   const [showDrawn, setShowDrawn] = useState(false)
   const [style, setStyle] = useState<MapStyle>('clean')
   const [showExits, setShowExits] = useState(true)
+  // "Line up by hand" (MapLineUp): the whole zone drawn clean for it, while open.
+  const [lining, setLining] = useState<{ map: ZoneMap; start: number; current: { s: number; ox: number; oy: number } | null } | 'preparing' | null>(null)
   // The zone's collision, read once a zone: restyling redraws from it.
   const collision = useRef<{ zoneId: number; col: ParsedCollision | null; lines: ZoneLine[]; exits: ZoneExit[] } | null>(null)
   // The zone's visible model, read once a zone for the textured style.
@@ -441,10 +445,11 @@ export default function MapViewer({
     drawToken.current++
     setDrawn({ status: 'idle' })
     setShowDrawn(false)
+    setLining(null)
   }, [zone])
 
   /** Draws the plan from the zone's collision (lib/mapMaker). */
-  const draw = async (st: MapStyle) => {
+  const draw = async (st: MapStyle, want?: number) => {
     if (!zone) return
     const token = ++drawToken.current
     setStyle(st)
@@ -477,13 +482,25 @@ export default function MapViewer({
       // 17 dungeons fit a later floor's page but not the first).
       let align: Alignment | null = null
       let alignNote = route ? "own grid (the game's map here is the route, not the deck)" : 'own grid (the game has no map for this zone)'
-      const viewed = Math.min(page, Math.max(0, all.length - 1))
+      const viewed = Math.min(want ?? page, Math.max(0, all.length - 1))
       const order = all.length ? [viewed, ...all.map((_, i) => i).filter(i => i !== viewed)] : []
       let game: MapPage | null = null, gameIndex = -1, bestFit = 0
       let part: { seeds: Seed[]; band?: [number, number] } | null = null
       let outpost: [number, number] | null = null
       let guards: [number, number][] | undefined
-      const known = all.length ? fitCache.get(fitKey(viewed)) : undefined
+      // Pages lined up by hand (lib/handLineups, MapLineUp): the viewed
+      // page's needs no search; another page's is used only when no page
+      // fits by itself (a floor that fits stays on its own page).
+      let hand: FitFound | undefined, handOther: FitFound | undefined, handMine = false, otherMine = false
+      for (const i of order) {
+        const got = await lineupFor(zone.id, all[i].path)
+        if (!got) continue
+        const f: FitFound = { align: handAlignment(all[i], got.lineup.s, got.lineup.ox, got.lineup.oy), gameIndex: i, part: null, bestFit: 1, outpost: null }
+        if (i === viewed) { hand = f; handMine = got.mine; break }
+        if (!handOther) { handOther = f; otherMine = got.mine }
+      }
+      if (token !== drawToken.current) return
+      const known = hand ?? (all.length ? fitCache.get(fitKey(viewed)) : undefined)
       // Drawn once to find the fit (clean: the fit is the same for every
       // style); a zone without a game page is drawn once, in its style.
       let map = known ? null : drawZoneMap(col, { style: all.length ? 'clean' : st, seeds, deepWater: all.length > 0 })
@@ -586,11 +603,18 @@ export default function MapViewer({
         fitCache.set(fitKey(viewed), found)
         if (gameIndex >= 0) fitCache.set(fitKey(gameIndex), found)
       }
+      if (!align && handOther) {
+        ({ align, gameIndex } = handOther)
+        game = all[gameIndex]
+        handMine = otherMine
+      }
       if (CENSUS) Object.assign(window, { __mapAlignRaw: align })
       if (align && game) {
         map = drawZoneMap(col, { style: st, seeds: part?.seeds ?? seeds, band: part?.band, frame: align.frame })
         const which = all.length > 1 ? ` page ${pageLabel(game, gameIndex)}` : ''
-        alignNote = align.method === 'piece'
+        alignNote = align.method === 'hand'
+          ? `grid lined up by hand with the game's map${which} (${handMine ? 'yours' : 'built in'}; ${Math.round(pieceCover(map, game, align) * 100)}% of the page's drawing on our ground)`
+          : align.method === 'piece'
           ? `grid matches the game's map${which} for the piece of the zone it draws (${Math.round(align.fit * 100)}% fit); for another piece, view its page and draw again`
           : part
           ? `grid matches the game's map${which} for the part of the zone it shows (${Math.round(align.fit * 100)}% fit); for another part, view its page and draw again`
@@ -656,6 +680,17 @@ export default function MapViewer({
     } catch (err) {
       setDrawn({ status: 'error', message: err instanceof Error ? err.message : String(err) })
     }
+  }
+
+  /** Opens "Line up by hand" on the page shown: the whole zone drawn clean, unframed, to move over it. */
+  const startLining = async () => {
+    const cached = collision.current
+    if (!zone || drawn.status !== 'ready' || !cached?.col || cached.zoneId !== zone.id) return
+    setLining('preparing')
+    await new Promise(r => setTimeout(r, 30))
+    const map = drawZoneMap(cached.col, { style: 'clean', seeds: walkableSeeds(zone.id, cached.lines, cached.col) })
+    const a = drawn.align
+    setLining({ map, start: page, current: a ? { s: a.s, ox: a.ox, oy: a.oy } : null })
   }
 
   useEffect(() => {
@@ -855,6 +890,21 @@ export default function MapViewer({
     )
   }
 
+  if (lining === 'preparing') {
+    return <div className="placeholder"><div className="spinner" /><p>Drawing the whole of {zone.name} to line up by hand…</p></div>
+  }
+
+  if (lining && load.status === 'ready') {
+    const lp = load.pages
+    return (
+      <MapLineUp
+        zoneId={zone.id} zoneName={zone.name} pages={lp} startPage={Math.min(lining.start, lp.length - 1)}
+        map={lining.map} current={lining.current} pageLabel={i => pageLabel(lp[i], i)}
+        onClose={on => { setLining(null); if (on !== null) { setPage(on); void draw(style, on) } }}
+      />
+    )
+  }
+
   if (!current) {
     return <div className="placeholder"><h2>Select a zone</h2></div>
   }
@@ -900,6 +950,11 @@ export default function MapViewer({
           {showDrawn && drawn.status === 'ready' && (
             <button className={showExits ? 'active' : ''} onClick={() => setShowExits(v => !v)} title="Show the zone's exits, each named for the zone it leads to (from the zone file's own zone lines).">
               Exits{drawn.exits.length ? ` (${drawn.exits.length})` : ''}
+            </button>
+          )}
+          {showDrawn && drawn.status === 'ready' && pages.length > 0 && !ROUTE_MAP_ZONES.has(zone.id) && (
+            <button onClick={() => void startLining()} title="Move and scale the drawing over the game's own page by hand, for a page the automatic fit gets wrong or can't place. Saved for that page.">
+              Line up by hand
             </button>
           )}
           <button className="map-save" onClick={savePng}>Save PNG</button>

@@ -50,6 +50,9 @@ const api = {
   /** The map edit layer's saved edits for a zone (JSON text), or null. */
   loadMapEdits: (zoneId: number): Promise<string | null> => ipcRenderer.invoke('mapEdits:load', zoneId),
   saveMapEdits: (zoneId: number, text: string): Promise<boolean> => ipcRenderer.invoke('mapEdits:save', zoneId, text),
+  /** The map maker's hand line-ups (JSON text: page key -> scale and offset), or null. */
+  loadMapLineups: (): Promise<string | null> => ipcRenderer.invoke('mapLineups:load'),
+  saveMapLineups: (text: string): Promise<boolean> => ipcRenderer.invoke('mapLineups:save', text),
   /** Opens a file dialog for an exported edits file; its text, or null if cancelled. */
   importMapEdits: (): Promise<string | null> => ipcRenderer.invoke('mapEdits:import'),
 

@@ -296,6 +296,20 @@ app.whenReady().then(() => {
     return fs.readFile(result.filePaths[0], 'utf-8')
   })
 
+  // ── Hand line-ups (Maps, "Line up by hand") ───────────────────────────
+  // One JSON file in the app's data folder: for each zone page lined up by
+  // hand, its scale and offset (three numbers). No game data.
+  const lineupsPath = () => join(app.getPath('userData'), 'map-lineups.json')
+  ipcMain.handle('mapLineups:load', async () => {
+    try { return await fs.readFile(lineupsPath(), 'utf-8') } catch { return null }
+  })
+  ipcMain.handle('mapLineups:save', async (_evt, text: string) => {
+    const t = String(text)
+    if (t.length > 2_000_000) return false
+    await fs.writeFile(lineupsPath(), t, 'utf-8')
+    return true
+  })
+
   // ── The map maker's parchment image ───────────────────────────────────
   // A picture of the player's own for "Draw: parchment" (2026-12-05, Ryan):
   // only its path is kept, in the settings, and only the main process reads
