@@ -4360,6 +4360,34 @@ rather than solved.
           middle square. Its collision shares the Keep's coordinates; the
           Keep's fit (s 0.4, ox 272.1, oy 256.45) puts the room in that
           square (overlay checked). Built in (SHIPPED) for all four pages.
+    - **Ryan's hand line-ups built in, 2026-12-08 (uncommitted).** He lined
+      up all 22 remaining zones (83 pages). Each was checked two ways:
+      - Drawn in the app on its line-up and laid on the game page (scratchpad
+        checkall.sh + overlay3, zoomed sheets with ntile.cjs, a PNG tiler
+        that needs no app). All sit on the page's rooms.
+      - Census `__checkHand(ffxiPath, zoneId)`: placePiece with `around`
+        (only within 12 px and 4% of the hand's place, on every floor)
+        scores the hand's place and the best near it. Outline pages: the
+        best is a few px off and 1-10% better (the noise); on the Remnants
+        it leans to +4% scale because the page's walls are inked outside
+        ours, so the hand's numbers were kept, not the score's. Pages drawn
+        as shaded land or forest (Promyvions, Leafallia, Sealion's Den) the
+        score can't read; the overlays judged those.
+      - Copied as he set them into SHIPPED (lib/handLineups.ts), by zone.
+      - Drawing: a hand-lined page whose drawing lies mostly (under 40%) on
+        unreached ground gets walkable places from the page's own drawn
+        rooms (mapAlign `pageSeeds`: up to 1200 points at the topmost
+        floor's height, drawn with every floor) added to the zone's, kept
+        when that puts 20 points more of the page on ground. 19 pages:
+        Ru'Hmet 3-4, Cirdas [U] 18, Hall of the Gods, Ra'Kaznar 2, the
+        Alzadaal buildings, the Remnants' first two floors (73-74% now).
+        Every floor in the frame was tried first: it drew the Remnants'
+        neighbouring floors and a flat box round Hall of the Gods' hall.
+      - The status line no longer gives the share of the page on our ground
+        for hand line-ups (the line-up view does): meaningless on shaded
+        pages (Promyvion - Holla read 5%).
+      - Now: 169 whole, 18 part, 8 piece, 23 by hand (with Throne Room), 53
+        no game map, 14 route maps, none without a fit.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

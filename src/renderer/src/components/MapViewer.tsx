@@ -7,7 +7,7 @@ import { drawZoneMap, seedIslands, seedLevels, seedShare, type MapStyle, type Se
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { blankParchment, parchmentFromImage, type Parchment } from '../lib/mapParchment'
 import { fitJobs, type FitJob } from '../lib/fitPool'
-import { alignToGameMap, confirmByOutpost, gameFootprint, gameLandMask, handAlignment, outpostDots, snapToOutpost, toGamePage, pieceCover, PIECE_COVER, type Alignment } from '../lib/mapAlign'
+import { alignToGameMap, confirmByOutpost, gameFootprint, gameLandMask, handAlignment, outpostDots, pageSeeds, placePiece, snapToOutpost, toGamePage, pieceCover, PIECE_COVER, type Alignment } from '../lib/mapAlign'
 import { lineupFor } from '../lib/handLineups'
 import MapLineUp from './MapLineUp'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
@@ -305,7 +305,37 @@ async function mapReach(ffxiPath: string, zoneId: number) {
   const m = drawZoneMap(col, { style: 'clean', seeds: walkableSeeds(zone.id, [], col), maxSize: 768 })
   return { id: zoneId, name: zone.name, reachable: +m.reachable.toFixed(3), deepWater: m.deepWater }
 }
-if (CENSUS) Object.assign(window, { __blockBytes: async (root: string, path: string, t: number) => blockBytes(await window.ffxi.readDat(root, path), t), __blocks: async (root: string, path: string) => blockList(await window.ffxi.readDat(root, path)), __mapReach: mapReach, __mapSweep: mapSweep, __mapZones: () => ZONES.map(z => [z.id, z.name, z.mapPaths.length, z.mapPaths]) })
+/**
+ * Census: the hand line-ups of a zone (lib/handLineups) checked against
+ * their pages, on every floor of the zone: placePiece's score at the hand's
+ * place and the best within 12 px and 4% round it.
+ */
+async function checkHand(ffxiPath: string, zoneId: number) {
+  const zone = ZONES.find(z => z.id === zoneId)
+  if (!zone) return []
+  const col = parseZoneCollision(await window.ffxi.readDat(ffxiPath, zone.modelPath))
+  if (!col) return []
+  const all = drawZoneMap(col, { style: 'clean' })
+  const rows: unknown[] = []
+  for (const path of zone.mapPaths) {
+    const got = await lineupFor(zone.id, path)
+    if (!got) continue
+    const parsed = parseMinimapDat(await window.ffxi.readDat(ffxiPath, path))
+    if (!parsed) continue
+    const page = { width: parsed.texture.width, height: parsed.texture.height, rgba: new Uint8ClampedArray(parsed.texture.rgba) }
+    const l = got.lineup
+    const a = placePiece(all, page, l)
+    const pc = pieceCover(all, page, handAlignment(page, l.s, l.ox, l.oy))
+    rows.push(a ? {
+      path, cover: +pc.toFixed(2), hand: +(a.lead!.fit).toFixed(3), best: +a.fit.toFixed(3), gain: +a.lead!.by.toFixed(2),
+      dx: +(a.ox - l.ox).toFixed(1), dy: +(a.oy - l.oy).toFixed(1), ds: +(a.s / l.s).toFixed(3), to: { s: a.s, ox: a.ox, oy: a.oy },
+    } : { path, cover: +pc.toFixed(2), none: true })
+    await new Promise(r => setTimeout(r, 0))
+  }
+  return rows
+}
+
+if (CENSUS) Object.assign(window, { __checkHand: checkHand, __blockBytes: async (root: string, path: string, t: number) => blockBytes(await window.ffxi.readDat(root, path), t), __blocks: async (root: string, path: string) => blockList(await window.ffxi.readDat(root, path)), __mapReach: mapReach, __mapSweep: mapSweep, __mapZones: () => ZONES.map(z => [z.id, z.name, z.mapPaths.length, z.mapPaths]) })
 
 /**
  * The game's blank parchment for "Draw: parchment" (lib/mapParchment), built
@@ -611,9 +641,27 @@ export default function MapViewer({
       if (CENSUS) Object.assign(window, { __mapAlignRaw: align })
       if (align && game) {
         map = drawZoneMap(col, { style: st, seeds: part?.seeds ?? seeds, band: part?.band, frame: align.frame })
+        // A page lined up by hand whose drawing lies mostly on ground nothing
+        // known reaches (Ru'Hmet's small rooms, Cirdas [U]'s south-west cave,
+        // the Remnants' and Alzadaal's entrance halls): its drawn rooms
+        // count as walkable places too (pageSeeds), when that puts clearly
+        // more of the page on ground. Every floor in the frame drew the
+        // Remnants' neighbouring floors and a flat box round Hall of the Gods.
+        let handCover = 0, everyFloor = false
+        if (align.method === 'hand') {
+          handCover = pieceCover(map, game, align)
+          if (handCover < 0.4) {
+            const ps = pageSeeds(drawZoneMap(col, { style: 'clean', frame: align.frame }), game, align)
+            if (ps.length) {
+              const more = drawZoneMap(col, { style: st, seeds: [...seeds, ...ps], frame: align.frame })
+              const c = pieceCover(more, game, align)
+              if (c >= handCover + 0.2) { map = more; handCover = c; everyFloor = true }
+            }
+          }
+        }
         const which = all.length > 1 ? ` page ${pageLabel(game, gameIndex)}` : ''
         alignNote = align.method === 'hand'
-          ? `grid lined up by hand with the game's map${which} (${handMine ? 'yours' : 'built in'}; ${Math.round(pieceCover(map, game, align) * 100)}% of the page's drawing on our ground)`
+          ? `grid lined up by hand with the game's map${which} (${handMine ? 'yours' : 'built in'}${everyFloor ? '; its rooms drawn from the page, as nothing known reaches them' : ''})`
           : align.method === 'piece'
           ? `grid matches the game's map${which} for the piece of the zone it draws (${Math.round(align.fit * 100)}% fit); for another piece, view its page and draw again`
           : part

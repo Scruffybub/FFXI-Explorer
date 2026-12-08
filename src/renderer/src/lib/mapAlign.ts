@@ -264,7 +264,7 @@ const PIECE_SCALES = [0.4, 0.8]
 const PIECE_NEAR = 1.5
 const PIECE_INK = 2
 
-export function placePiece(map: ZoneMap, page: PageIn): Alignment | null {
+export function placePiece(map: ZoneMap, page: PageIn, around?: { s: number; ox: number; oy: number }): Alignment | null {
   const W = page.width, H = page.height
   const { ink, grid, drawing, dGame } = readPage(page)
   const foot = drawing.pieces
@@ -341,7 +341,19 @@ export function placePiece(map: ZoneMap, page: PageIn): Alignment | null {
   const b = map.bounds
   type Cand = { s: number; ox: number; oy: number; v: number; cover: number; u?: number }
   const coarse: Cand[] = []
-  for (const s of PIECE_SCALES) {
+  if (around) {
+    // Checking a line-up made by hand (census, __checkHand): only round it,
+    // 4% of scale (about the page drawing's middle) and 12 px each way.
+    const cx = (fx0 + fx1) / 2, cy = (fy0 + fy1) / 2
+    for (let k = -4; k <= 4; k++) {
+      const s = around.s * (1 + k * 0.01)
+      const bx = cx - (cx - around.ox) * s / around.s, by = cy - (cy - around.oy) * s / around.s
+      for (let ox = bx - 12; ox <= bx + 12; ox += 1) for (let oy = by - 12; oy <= by + 12; oy += 1) {
+        const c = cover(fc, s, ox, oy)
+        coarse.push({ s, ox, oy, v: c * recall(tc, s, ox, oy) + 1e-9, cover: c })
+      }
+    }
+  } else for (const s of PIECE_SCALES) {
     // The page's drawing kept within our map.
     const ox0 = fx1 - s * b.maxX, ox1 = fx0 - s * b.minX, oy0 = fy1 + s * b.minZ, oy1 = fy0 + s * b.maxZ
     if (ox1 < ox0 || oy1 < oy0) continue
@@ -365,6 +377,25 @@ export function placePiece(map: ZoneMap, page: PageIn): Alignment | null {
     return { s, ox, oy, cover: c, v: c >= PIECE_COVER ? o : 0, u: c * o }
   }
   const refined: Cand[] = []
+  if (around) {
+    // The hand's own place scored the same way, ungated, beside the best
+    // round it (lead: the best over the hand's; fit and cover: the hand's).
+    const h = full(around.s, around.ox, around.oy)
+    let cur = h
+    for (const c0 of pickTop(coarse, 6)) { const c = full(c0.s, c0.ox, c0.oy); if (c.u! > cur.u!) cur = c }
+    for (const [reach, d] of [[1, 0.25]] as const) {
+      const start = cur
+      for (let ox = start.ox - reach; ox <= start.ox + reach + 1e-9; ox += d) for (let oy = start.oy - reach; oy <= start.oy + reach + 1e-9; oy += d) {
+        const c = full(start.s, ox, oy)
+        if (c.u! > cur.u!) cur = c
+      }
+    }
+    return {
+      s: cur.s, ox: cur.ox, oy: cur.oy, method: 'piece', snapped: false, fit: cur.u!, grid, onDrawn: cur.cover, onRose: 0, ok: true,
+      lead: { by: h.u! > 0 ? cur.u! / h.u! : Infinity, s: around.s, ox: around.ox, oy: around.oy, fit: h.u!, cover: h.cover },
+      frame: { minX: 0, maxX: 0, minZ: 0, maxZ: 0 },
+    }
+  }
   for (const c0 of pickTop(coarse, 12)) {
     let cur = full(c0.s, c0.ox, c0.oy)
     for (const [reach, d] of [[2, 0.5], [0.5, 0.25]] as const) {
@@ -429,6 +460,29 @@ export function pieceCover(map: ZoneMap, page: PageIn, a: Alignment): number {
   return n ? on / n : 0
 }
 export { PIECE_COVER }
+/**
+ * Walkable places under a page's drawing at a line-up: its drawn pixels
+ * (a spread of up to n), each at the topmost floor's height there on map
+ * (drawn with every floor, no seeds). For drawing the ground a page lined
+ * up by hand shows when no known walkable place reaches it (MapViewer).
+ */
+export function pageSeeds(map: ZoneMap, page: PageIn, a: Alignment, n = 1200): [number, number, number][] {
+  const W = page.width, foot = readPage(page).drawing.pieces
+  const idx: number[] = []
+  for (let i = 0; i < foot.length; i++) if (foot[i]) idx.push(i)
+  const out: [number, number, number][] = []
+  const step = Math.max(1, Math.floor(idx.length / n))
+  for (let k = 0; k < idx.length; k += step) {
+    const i = idx[k], gx = i % W, gy = (i - gx) / W
+    const wx = (gx + 0.5 - a.ox) / a.s, wz = (a.oy - gy - 0.5) / a.s
+    const x = Math.floor((wx - map.bounds.minX) * map.scale + map.pad), y = Math.floor((map.bounds.maxZ - wz) * map.scale + map.pad)
+    if (x < 0 || y < 0 || x >= map.width || y >= map.height) continue
+    const h = map.heights[y * map.width + x]
+    if (Number.isFinite(h)) out.push([wx, h, wz])
+  }
+  return out
+}
+
 /** pieceCover's distances to a map's reachable ground, kept for the hand line-up's live score. */
 const reachDistances = new WeakMap<ZoneMap, Float32Array>()
 
