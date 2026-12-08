@@ -4343,10 +4343,10 @@ rather than solved.
       - For the many-page zones (Ryan, after doing the one-page ones):
         Save now stays open for the next page, page buttons tick the pages
         with a line-up, and Close (or Esc) draws the map again if anything
-        was saved or forgotten (uncommitted). Tested with `--user-data-dir`
+        was saved or forgotten (667c846). Tested with `--user-data-dir`
         on a scratch folder, since Ryan's app was open with his file.
       - Ryan's report after the one-page zones (2026-12-08), and what was
-        done (uncommitted):
+        done (667c846):
         - Salvage Remnants were "one large square": one seed (the entrance)
           so only its floor was drawn, at 21 px a unit. The line-up now has
           Ground: Reachable / All ground (drawZoneMap with no seeds: every
