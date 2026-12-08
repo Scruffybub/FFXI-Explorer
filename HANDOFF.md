@@ -4286,7 +4286,7 @@ rather than solved.
         Alzadaal) need a fit that places a page inside the drawing
         (page ink covered by our ground), not one that matches the
         drawing to the page as alignToGameMap does.
-    - **Pages that draw a piece of the zone, 2026-12-07 (uncommitted).**
+    - **Pages that draw a piece of the zone, 2026-12-07 (75dfa8d).**
       When no page fits the whole zone or a part, each page is now placed
       inside the whole drawing (mapAlign `placePiece`, `opts.piece`
       through fitPool; method `'piece'`). The HUD says the grid matches
