@@ -900,6 +900,7 @@ export default function MapViewer({
       <MapLineUp
         zoneId={zone.id} zoneName={zone.name} pages={lp} startPage={Math.min(lining.start, lp.length - 1)}
         map={lining.map} current={lining.current} pageLabel={i => pageLabel(lp[i], i)}
+        drawAll={() => drawZoneMap(collision.current!.col!, { style: 'clean' })}
         onClose={on => { setLining(null); if (on !== null) { setPage(on); void draw(style, on) } }}
       />
     )

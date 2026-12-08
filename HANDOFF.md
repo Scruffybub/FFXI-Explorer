@@ -4340,6 +4340,26 @@ rather than solved.
       - Tested in the dev app (Qulun Dome, Cirdas [U]): open, drag, wheel,
         keys, save, the redraw, reopen as saved, forget, the other-page
         fallback. The test file was deleted.
+      - For the many-page zones (Ryan, after doing the one-page ones):
+        Save now stays open for the next page, page buttons tick the pages
+        with a line-up, and Close (or Esc) draws the map again if anything
+        was saved or forgotten (uncommitted). Tested with `--user-data-dir`
+        on a scratch folder, since Ryan's app was open with his file.
+      - Ryan's report after the one-page zones (2026-12-08), and what was
+        done (uncommitted):
+        - Salvage Remnants were "one large square": one seed (the entrance)
+          so only its floor was drawn, at 21 px a unit. The line-up now has
+          Ground: Reachable / All ground (drawZoneMap with no seeds: every
+          floor) and Fit to page (ground fitted into the grid). All ground
+          shows each Remnants floor with its walls, Ru'Hmet's page 4 rooms
+          (five small square rooms) and Cirdas [U] page 18's cave (the
+          separate piece south-west). A hand line-up drawn on a frame where
+          nothing is reached draws all ground there (anyReach false).
+        - Throne Room's pages (m_165_01-04) are the game's own, banner
+          "Castle Zvahl Keep": the Keep's floors with the throne room as the
+          middle square. Its collision shares the Keep's coordinates; the
+          Keep's fit (s 0.4, ox 272.1, oy 256.45) puts the room in that
+          square (overlay checked). Built in (SHIPPED) for all four pages.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

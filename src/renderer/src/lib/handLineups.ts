@@ -18,7 +18,13 @@ export interface HandLineup {
 export const lineupKey = (zoneId: number, pagePath: string) => `${zoneId}|${pagePath}`
 
 /** Checked and built in (zone id | page path -> line-up). */
-const SHIPPED: Record<string, HandLineup> = {}
+const SHIPPED: Record<string, HandLineup> = {
+  // Throne Room: its pages are Castle Zvahl Keep's floors (the banner says
+  // so) with the throne room as the square in the middle; the room's
+  // collision shares the Keep's coordinates, so the Keep's own fit (page 1,
+  // outlines) places it. 2026-12-08.
+  ...Object.fromEntries([107, 108, 109, 110].map(n => [`165|ROM/17/${n}.DAT`, { s: 0.4, ox: 272.1, oy: 256.45 }])),
+}
 
 let own: Record<string, HandLineup & { at?: string }> | null = null
 
