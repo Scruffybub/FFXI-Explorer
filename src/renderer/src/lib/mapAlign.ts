@@ -49,9 +49,10 @@ export interface Alignment {
   oy: number
   /**
    * How it was found: 'land' (our walkable ground over the game's painted
-   * land, fields) or 'outline' (our outline over the game's ink, towns).
+   * land, fields), 'outline' (our outline over the game's ink, towns) or
+   * 'piece' (the page's drawing placed in ours: placePiece).
    */
-  method: 'land' | 'outline'
+  method: 'land' | 'outline' | 'piece'
   /** Whether the scale was snapped to the field maps' one (FIELD_SCALE). */
   snapped: boolean
   /** Its score, 0-1: overlap (land) or how well the outlines agree both ways (outline). */
@@ -62,6 +63,10 @@ export interface Alignment {
   onRose: number
   /** Whether the score is good enough to trust. */
   ok: boolean
+  /** A piece fit's score over the next best place's, and that place (placePiece). */
+  lead?: { by: number; s: number; ox: number; oy: number; fit: number; cover: number }
+  /** Share of our walkable ground in a piece's box that the page draws (placePiece). */
+  fill?: number
   /** Trusted only because an outpost guard stands on the page's outpost dot (confirmByOutpost). */
   byOutpost?: boolean
   grid: GameGrid
@@ -119,7 +124,8 @@ const CELLS = 15
  * times faster, for the many tries of a zone's separate parts (MapViewer;
  * every right part fit of the map sweep, 2026-12-04, was at one of them).
  */
-export function alignToGameMap(map: ZoneMap, page: { width: number; height: number; rgba: ArrayLike<number> }, opts: { standardOnly?: boolean } = {}): Alignment | null {
+export function alignToGameMap(map: ZoneMap, page: { width: number; height: number; rgba: ArrayLike<number> }, opts: { standardOnly?: boolean; piece?: boolean } = {}): Alignment | null {
+  if (opts.piece) return placePiece(map, page)
   const near = opts.standardOnly ? STANDARD_SCALES : undefined
   const W = page.width, H = page.height
   const { ink, grid, land, drawing, dGame } = readPage(page)
@@ -224,6 +230,204 @@ export function alignToGameMap(map: ZoneMap, page: { width: number; height: numb
   }
 }
 
+/**
+ * Pages that draw a piece of the zone (2026-12-06): Ruhotz Silvermines and
+ * Cirdas Caverns [U] have 18 pages each, every one a few rooms of the mine
+ * small in the middle of the sheet; Nyzul Isle, Ghoyu's Reverie and
+ * Alzadaal likewise. The whole zone can't match such a page, so the page's
+ * drawing is placed in ours instead, at the standard scales: most of it on
+ * our walkable ground (PIECE_COVER), its outline agreeing with ours round
+ * it (PIECE_OK, both ways as outlineFit, ours counted only near the piece),
+ * and clearly better there than anywhere else (PIECE_LEAD): a mine repeats
+ * its rooms.
+ */
+const PIECE_COVER = 0.6
+const PIECE_OK = 0.35
+const PIECE_LEAD = 1.15
+/**
+ * And most of our ground in the piece's box drawn by the page (fill): a
+ * piece matched by chance in a maze of like passages has ours running all
+ * through the box where the page draws none (Sea Serpent Grotto 0.39,
+ * Promyvion - Dem's painted page 0.03; the right ones checked by eye on
+ * overlays, 0.51-0.93; 2026-12-07).
+ */
+const PIECE_FILL = 0.5
+/**
+ * The scales a piece is placed at: the dungeons' and towns'. At the fields'
+ * (0.2) a cave's passages are two page pixels wide and match nearly anywhere
+ * (Cirdas Caverns [U] page 15 crossed ours); every right piece fit was at
+ * 0.4 or 0.8.
+ */
+const PIECE_SCALES = [0.4, 0.8]
+/** How near (game page pixels) the page's drawing may fall to our ground, and outline to outline. */
+const PIECE_NEAR = 1.5
+const PIECE_INK = 2
+
+export function placePiece(map: ZoneMap, page: PageIn): Alignment | null {
+  const W = page.width, H = page.height
+  const { ink, grid, drawing, dGame } = readPage(page)
+  const foot = drawing.pieces
+  // The page's drawing: its pixels and box.
+  const fp: number[] = []
+  let fx0 = W, fy0 = H, fx1 = -1, fy1 = -1
+  for (let i = 0; i < foot.length; i++) {
+    if (!foot[i]) continue
+    const x = i % W, y = (i - x) / W
+    fp.push(x, y)
+    if (x < fx0) fx0 = x; if (x > fx1) fx1 = x; if (y < fy0) fy0 = y; if (y > fy1) fy1 = y
+  }
+  if (fp.length / 2 < 60) return null
+  // Its outline: the ink round it, the grid lines left out.
+  const onLine = (v: number, v0: number) => { const k = (v - v0) / grid.cell; return Math.abs(k - Math.round(k)) * grid.cell <= 2 }
+  const nearFoot = distanceMap(foot, W, H, 6)
+  const tp: number[] = []
+  for (let y = Math.max(0, fy0 - 4); y <= Math.min(H - 1, fy1 + 4); y++) for (let x = Math.max(0, fx0 - 4); x <= Math.min(W - 1, fx1 + 4); x++) {
+    const i = y * W + x
+    if (ink[i] && nearFoot[i] <= 3 && !onLine(x, grid.x0) && !onLine(y, grid.y0)) tp.push(x, y)
+  }
+  if (tp.length / 2 < 40) return null
+  // Ours: how far each pixel is from our walkable ground and from our outline.
+  const dReach = distanceMap(map.reach, map.width, map.height, 60)
+  const dInk = distanceMap(map.ink, map.width, map.height, 60)
+  const oursInk: number[] = []
+  {
+    let n = 0
+    for (let i = 0; i < map.ink.length; i++) if (map.ink[i]) n++
+    const step = Math.max(1, Math.round(n / 40000))
+    let k = 0
+    for (let i = 0; i < map.ink.length; i++) {
+      if (!map.ink[i] || k++ % step) continue
+      const x = i % map.width, y = (i - x) / map.width
+      oursInk.push(map.bounds.minX + (x + 0.5 - map.pad) / map.scale, map.bounds.maxZ - (y + 0.5 - map.pad) / map.scale)
+    }
+  }
+  const sample = (a: number[], n: number) => {
+    const total = a.length / 2, m = Math.min(n, total), out = new Float64Array(m * 2)
+    for (let k = 0; k < m; k++) { const j = Math.floor((k * total) / m) * 2; out[k * 2] = a[j]; out[k * 2 + 1] = a[j + 1] }
+    return out
+  }
+  // Our pixel under a page pixel at (s, ox, oy); -1 off our map.
+  const at = (s: number, ox: number, oy: number, gx: number, gy: number) => {
+    const wx = (gx + 0.5 - ox) / s, wz = (oy - gy - 0.5) / s
+    const x = Math.floor((wx - map.bounds.minX) * map.scale + map.pad), y = Math.floor((map.bounds.maxZ - wz) * map.scale + map.pad)
+    return x >= 0 && y >= 0 && x < map.width && y < map.height ? y * map.width + x : -1
+  }
+  const cover = (f: Float64Array, s: number, ox: number, oy: number) => {
+    const tol = PIECE_NEAR * map.scale / s
+    let on = 0
+    for (let k = 0; k < f.length; k += 2) { const j = at(s, ox, oy, f[k], f[k + 1]); if (j >= 0 && dReach[j] <= tol) on++ }
+    return on / (f.length / 2)
+  }
+  const recall = (t: Float64Array, s: number, ox: number, oy: number) => {
+    const tol = PIECE_INK * map.scale / s
+    let on = 0
+    for (let k = 0; k < t.length; k += 2) { const j = at(s, ox, oy, t[k], t[k + 1]); if (j >= 0 && dInk[j] <= tol) on++ }
+    return on / (t.length / 2)
+  }
+  // Our outline that falls on and round the page's drawing, near its ink.
+  const precision = (s: number, ox: number, oy: number) => {
+    let n = 0, on = 0
+    for (let k = 0; k < oursInk.length; k += 2) {
+      const gx = Math.floor(ox + s * oursInk[k]), gy = Math.floor(oy - s * oursInk[k + 1])
+      if (gx < fx0 - 3 || gy < fy0 - 3 || gx > fx1 + 3 || gy > fy1 + 3 || nearFoot[gy * W + gx] > 3) continue
+      n++
+      if (dGame[gy * W + gx] <= PIECE_INK) on++
+    }
+    return n >= 20 ? on / n : 0
+  }
+  const f1 = (p: number, r: number) => (p + r > 0 ? (2 * p * r) / (p + r) : 0)
+  const fc = sample(fp, 150), tc = sample(tp, 150), ff = sample(fp, 800), tf = sample(tp, 800)
+  const b = map.bounds
+  type Cand = { s: number; ox: number; oy: number; v: number; cover: number; u?: number }
+  const coarse: Cand[] = []
+  for (const s of PIECE_SCALES) {
+    // The page's drawing kept within our map.
+    const ox0 = fx1 - s * b.maxX, ox1 = fx0 - s * b.minX, oy0 = fy1 + s * b.minZ, oy1 = fy0 + s * b.maxZ
+    if (ox1 < ox0 || oy1 < oy0) continue
+    for (let ox = ox0; ox <= ox1; ox += 2) for (let oy = oy0; oy <= oy1; oy += 2) {
+      const c = cover(fc, s, ox, oy)
+      if (c < PIECE_COVER * 0.8) continue
+      const v = c * recall(tc, s, ox, oy)
+      if (v > 0) coarse.push({ s, ox, oy, v, cover: c })
+    }
+  }
+  if (!coarse.length) return null
+  // The best few places, each a cell apart (or at another scale), refined.
+  const apart = (p: Cand, q: Cand) => p.s !== q.s || Math.hypot(p.ox - q.ox, p.oy - q.oy) > grid.cell
+  const pickTop = (list: Cand[], n: number) => {
+    const out: Cand[] = []
+    for (const c of [...list].sort((p, q) => q.v - p.v)) { if (out.every(o => apart(o, c))) out.push(c); if (out.length >= n) break }
+    return out
+  }
+  const full = (s: number, ox: number, oy: number): Cand => {
+    const c = cover(ff, s, ox, oy), o = f1(precision(s, ox, oy), recall(tf, s, ox, oy))
+    return { s, ox, oy, cover: c, v: c >= PIECE_COVER ? o : 0, u: c * o }
+  }
+  const refined: Cand[] = []
+  for (const c0 of pickTop(coarse, 12)) {
+    let cur = full(c0.s, c0.ox, c0.oy)
+    for (const [reach, d] of [[2, 0.5], [0.5, 0.25]] as const) {
+      const start = cur
+      for (let ox = start.ox - reach; ox <= start.ox + reach + 1e-9; ox += d) for (let oy = start.oy - reach; oy <= start.oy + reach + 1e-9; oy += d) {
+        const c = full(start.s, ox, oy)
+        if (c.v > cur.v) cur = c
+      }
+    }
+    refined.push(cur)
+  }
+  const [best] = pickTop(refined, 1)
+  if (!best || best.v <= 0) return null
+  // The lead over the next place, by cover times outline (ungated: the next
+  // is often just under the cover bar).
+  const next = refined.filter(c => apart(c, best)).sort((p, q) => q.u! - p.u!)[0]
+  const lead = next && next.u! > 0 ? best.u! / next.u! : Infinity
+  const inner = grid.cell * CELLS
+  const { s, ox, oy } = best
+  // Our ground in the piece's box, and how much of it the page draws (near).
+  let inBox = 0, drawn = 0
+  for (let gy = fy0; gy <= fy1; gy++) for (let gx = fx0; gx <= fx1; gx++) {
+    const j = at(s, ox, oy, gx, gy)
+    if (j < 0 || !map.reach[j]) continue
+    inBox++
+    if (nearFoot[gy * W + gx] <= 2) drawn++
+  }
+  const fill = inBox ? drawn / inBox : 0
+  return {
+    fill,
+    s, ox, oy, method: 'piece', snapped: true, fit: best.v, grid,
+    onDrawn: best.cover, onRose: 0,
+    lead: next ? { by: lead, s: next.s, ox: next.ox, oy: next.oy, fit: next.u!, cover: next.cover } : undefined,
+    ok: best.cover >= PIECE_COVER && best.v >= PIECE_OK && lead >= PIECE_LEAD && fill >= PIECE_FILL,
+    frame: {
+      minX: (grid.x0 - ox) / s, maxX: (grid.x0 + inner - ox) / s,
+      maxZ: (oy - grid.y0) / s, minZ: (oy - grid.y0 - inner) / s,
+    },
+  }
+}
+
+/**
+ * The share of a page's drawing on a map's walkable ground at a fit: for
+ * checking a piece fit on the page as it will be drawn (framed by the fit,
+ * MapViewer), where the ground under the piece must still be reached.
+ * Alzadaal Undersea Ruins' piece fell on ground the framed page doesn't reach.
+ */
+export function pieceCover(map: ZoneMap, page: PageIn, a: Alignment): number {
+  const W = page.width, foot = readPage(page).drawing.pieces
+  const dReach = distanceMap(map.reach, map.width, map.height, 60)
+  const tol = PIECE_NEAR * map.scale / a.s
+  let n = 0, on = 0
+  for (let i = 0; i < foot.length; i += 3) {
+    if (!foot[i]) continue
+    const gx = i % W, gy = (i - gx) / W
+    const wx = (gx + 0.5 - a.ox) / a.s, wz = (a.oy - gy - 0.5) / a.s
+    const x = Math.floor((wx - map.bounds.minX) * map.scale + map.pad), y = Math.floor((map.bounds.maxZ - wz) * map.scale + map.pad)
+    n++
+    if (x >= 0 && y >= 0 && x < map.width && y < map.height && dReach[y * map.width + x] <= tol) on++
+  }
+  return n ? on / n : 0
+}
+export { PIECE_COVER }
+
 /** Share of our reachable ground that lands on `foot` (game page pixels) at scale s, offset ox, oy. */
 function coverage(map: ZoneMap, foot: Uint8Array, W: number, H: number, s: number, ox: number, oy: number): number {
   let on = 0, all = 0
@@ -239,7 +443,7 @@ function coverage(map: ZoneMap, foot: Uint8Array, W: number, H: number, s: numbe
 }
 
 type PageIn = { width: number; height: number; rgba: ArrayLike<number> }
-interface PageReading { ink: Uint8Array; grid: GameGrid; land: Uint8Array; drawing: { foot: Uint8Array; compass: Uint8Array }; dGame: Float32Array }
+interface PageReading { ink: Uint8Array; grid: GameGrid; land: Uint8Array; drawing: { foot: Uint8Array; compass: Uint8Array; pieces: Uint8Array }; dGame: Float32Array }
 const readings = new WeakMap<PageIn, PageReading>()
 /**
  * What alignToGameMap reads off a page, kept with the page: Draw tries a
@@ -445,7 +649,7 @@ export function gameFootprint(page: { width: number; height: number; rgba: Array
  * (where every page has it). Fits that shrink onto the rose score well on
  * its ink (The Boyahda Tree, Castle Oztroja, Ru'Avitau; 2026-12-03).
  */
-export function gameDrawing(page: { width: number; height: number; rgba: ArrayLike<number> }, close = 2): { foot: Uint8Array; compass: Uint8Array } {
+export function gameDrawing(page: { width: number; height: number; rgba: ArrayLike<number> }, close = 2): { foot: Uint8Array; compass: Uint8Array; pieces: Uint8Array } {
   const W = page.width, H = page.height, n = W * H
   const ink = gameInk(page)
   const grid = findGrid(ink, W, H)
@@ -513,12 +717,26 @@ export function gameDrawing(page: { width: number; height: number; rgba: ArrayLi
     if (cx > gx0 + 0.3 * (gx1 - gx0) && cx < gx0 + 0.7 * (gx1 - gx0)) continue
     isRose[id] = 1
   }
+  // For placing a piece (placePiece): the same without the title banner, a
+  // closed scroll in the top rows whose curled ends are pieces of their own,
+  // taken out before the small pieces are, as it is often the biggest: on
+  // Alzadaal Undersea Ruins' pages the rooms are smaller than a quarter of it
+  // and were dropped, and the scroll's ends were matched instead (2026-12-06).
+  const banner = new Uint8Array(sizes.length)
+  let biggestPiece = 0
+  for (let id = 1; id < sizes.length; id++) {
+    if (isRose[id]) continue
+    if (by1[id] < gy0 + 3 * c) banner[id] = 1
+    else biggestPiece = Math.max(biggestPiece, sizes[id])
+  }
+  const pieces = new Uint8Array(n)
+  for (let i = 0; i < n; i++) { const id = label[i]; if (id && !isRose[id] && !banner[id] && sizes[id] >= biggestPiece * 0.25) pieces[i] = 1 }
   const compass = new Uint8Array(n)
   for (let i = 0; i < n; i++) if (isRose[label[i]]) { compass[i] = 1; foot[i] = 0 }
   let biggest = 0
   for (let id = 1; id < sizes.length; id++) if (!isRose[id]) biggest = Math.max(biggest, sizes[id])
   for (let i = 0; i < n; i++) if (foot[i] && sizes[label[i]] < biggest * 0.25) foot[i] = 0
-  return { foot, compass }
+  return { foot, compass, pieces }
 }
 
 /** The game's land mask, for overlays (census). */

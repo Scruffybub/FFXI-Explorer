@@ -13,10 +13,10 @@ import FitWorker from './fitWorker?worker&inline'
 /** The parts of a ZoneMap the fit reads. */
 export type FitMap = Pick<ZoneMap, 'width' | 'height' | 'bounds' | 'scale' | 'pad' | 'reach' | 'ink'>
 export interface FitPage { width: number; height: number; rgba: ArrayLike<number> }
-export interface FitRequest { clear?: boolean; id: number; mapKey: string; pageKey: string; map?: FitMap; page?: FitPage; opts?: { standardOnly?: boolean } }
+export interface FitRequest { clear?: boolean; id: number; mapKey: string; pageKey: string; map?: FitMap; page?: FitPage; opts?: { standardOnly?: boolean; piece?: boolean } }
 
 /** One try: a map (drawn when first needed) on a page. Keys name them for the workers' caches. */
-export interface FitJob { mapKey: string; map: () => ZoneMap; pageKey: string; page: FitPage; opts?: { standardOnly?: boolean } }
+export interface FitJob { mapKey: string; map: () => ZoneMap; pageKey: string; page: FitPage; opts?: { standardOnly?: boolean; piece?: boolean } }
 
 interface Slot { w: Worker; maps: Set<string>; pages: Set<string>; busy: boolean }
 let pool: Slot[] | null | undefined

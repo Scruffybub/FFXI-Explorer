@@ -7,7 +7,7 @@ import { drawZoneMap, seedIslands, seedLevels, seedShare, type MapStyle, type Se
 import { composeMapPage, type MapPage as DrawnPage } from '../lib/mapPage'
 import { blankParchment, parchmentFromImage, type Parchment } from '../lib/mapParchment'
 import { fitJobs, type FitJob } from '../lib/fitPool'
-import { alignToGameMap, confirmByOutpost, gameFootprint, gameLandMask, outpostDots, snapToOutpost, toGamePage, type Alignment } from '../lib/mapAlign'
+import { alignToGameMap, confirmByOutpost, gameFootprint, gameLandMask, outpostDots, snapToOutpost, toGamePage, pieceCover, PIECE_COVER, type Alignment } from '../lib/mapAlign'
 import { applyInkEdits, drawEditOverlay, emptyEdits, parseEdits, type MarkerKind, type PageFrame } from '../lib/mapEdits'
 import { MapEditOverlay, MapEditToolbar, useMapEdits, type EditTool } from './MapEditor'
 import { npcMarks, npcNames, npcStations, sceneActors } from '../lib/npcStations'
@@ -551,9 +551,35 @@ export default function MapViewer({
         const hit = got.findIndex(a => a && fits(a))
         if (hit >= 0) { align = got[hit]!; game = all[jobs[hit].i]; gameIndex = jobs[hit].i; part = parts[jobs[hit].k] }
       }
+      // Still none: pages that draw only a piece of the zone (a few rooms of
+      // Ruhotz Silvermines' mine, one area of an instance) are placed in the
+      // whole drawing (mapAlign placePiece), the viewed page first. Drawn
+      // again without deep water forced in (the map maker decides, as for a
+      // zone with no page): the pages draw rooms, not sea floor.
+      if (!known && !align && whole && all.length) {
+        let dry: ZoneMap | null = null
+        const jobs: FitJob[] = order.map(i => ({ mapKey: `${token}|dry`, map: () => (dry ??= drawZoneMap(col, { style: 'clean', seeds })), pageKey: pageKey(i), page: all[i], opts: { piece: true } }))
+        const note = (d: number) => setDrawn({ status: 'drawing', note: `No page fits the whole zone or a part; looking for the piece each page draws (${d} of ${jobs.length} done)…` })
+        note(0)
+        await new Promise(r => setTimeout(r, 30))
+        const got = await fitJobs(jobs, { cancelled, progress: note })
+        if (cancelled()) return
+        if (CENSUS) got.forEach((a, k) => a && ((window as unknown as { __pieceLog?: unknown[] }).__pieceLog ??= []).push({ zone: zone.id, page: all[order[k]].name, ok: a.ok, s: a.s, fit: +a.fit.toFixed(3), cover: +a.onDrawn.toFixed(2), lead: a.lead ? +a.lead.by.toFixed(2) : null, fill: a.fill !== undefined ? +a.fill.toFixed(2) : null }))
+        // Each placed piece checked on the page as it will be drawn (pieceCover):
+        // its ground must still be there (a little less is the finer drawing).
+        for (let k = 0; k < got.length && !align; k++) {
+          const a = got[k]
+          if (!a?.ok) continue
+          const framed = drawZoneMap(col, { style: 'clean', seeds, frame: a.frame })
+          const pc = pieceCover(framed, all[order[k]], a)
+          if (CENSUS) ((window as unknown as { __pieceLog?: unknown[] }).__pieceLog ??= []).push({ zone: zone.id, page: all[order[k]].name, s: a.s, fit: +a.fit.toFixed(3), cover: +a.onDrawn.toFixed(2), framed: +pc.toFixed(2), lead: a.lead ? +a.lead.by.toFixed(2) : null })
+          if (pc >= PIECE_COVER * 0.8) { align = a; game = all[order[k]]; gameIndex = order[k] }
+          await new Promise(r => setTimeout(r, 0))
+        }
+      }
       // Where the page marks an outpost, the guards there set the place
       // exactly: the outline only finds it to a square on the jungle pages.
-      if (!known && align && game && !part) ({ align, shift: outpost } = await outpostFit(ffxiPath, zone.id, align, game))
+      if (!known && align && game && !part && (align as Alignment).method !== 'piece') ({ align, shift: outpost } = await outpostFit(ffxiPath, zone.id, align, game))
       if (token !== drawToken.current) return
       if (!known && all.length) {
         const found: FitFound = { align, gameIndex, part, bestFit, outpost }
@@ -564,7 +590,9 @@ export default function MapViewer({
       if (align && game) {
         map = drawZoneMap(col, { style: st, seeds: part?.seeds ?? seeds, band: part?.band, frame: align.frame })
         const which = all.length > 1 ? ` page ${pageLabel(game, gameIndex)}` : ''
-        alignNote = part
+        alignNote = align.method === 'piece'
+          ? `grid matches the game's map${which} for the piece of the zone it draws (${Math.round(align.fit * 100)}% fit); for another piece, view its page and draw again`
+          : part
           ? `grid matches the game's map${which} for the part of the zone it shows (${Math.round(align.fit * 100)}% fit); for another part, view its page and draw again`
           : `grid matches the game's map${which} (${align.method === 'land' ? 'land' : 'outlines'}, ${Math.round(align.fit * 100)}% fit${align.byOutpost ? '; under the bar, but its outpost guard stands on the outpost mark' : outpost ? '; placed by its outpost mark' : ''})`
         if (gameIndex !== viewed) setPage(gameIndex)

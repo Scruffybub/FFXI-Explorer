@@ -4286,6 +4286,34 @@ rather than solved.
         Alzadaal) need a fit that places a page inside the drawing
         (page ink covered by our ground), not one that matches the
         drawing to the page as alignToGameMap does.
+    - **Pages that draw a piece of the zone, 2026-12-07 (uncommitted).**
+      When no page fits the whole zone or a part, each page is now placed
+      inside the whole drawing (mapAlign `placePiece`, `opts.piece`
+      through fitPool; method `'piece'`). The HUD says the grid matches
+      the page "for the piece of the zone it draws"; another piece needs
+      its page viewed and Draw again.
+      - The page's ink is read as `gameDrawing().pieces`: the drawn rooms,
+        without the banner and top labels (Alzadaal's scroll ends were
+        matched and its rooms dropped by the 25%-of-biggest rule).
+      - Score: cover (page rooms on our reachable ground), recall (page
+        outline near our outline) and precision (our outline in the
+        page's box near its ink), as F1. Scales 0.4 and 0.8 only (0.2 put
+        Cirdas [U] page 15 in the wrong place). Accepted when cover >=
+        0.6, F1 >= 0.35, the best beats the next place apart by 1.15x,
+        and fill >= 0.5 (share of our ground in the page's box that the
+        page draws; wrong ones were 0.03-0.39, right 0.51-0.93). Then
+        drawn on that frame and checked again (pieceCover >= 0.48).
+      - Placed, each checked by eye on the page: Den of Rancor p1 (77%),
+        Ghoyu's Reverie p3 (79%), Labyrinth of Onzozo (76%), Nyzul Isle
+        p8 (61%), Outer Ra'Kaznar [U] p1 (90%), Pso'Xja p6 (84%),
+        Ruhotz Silvermines p2 (81%), The Boyahda Tree p2 (41%). Draw
+        takes 10-40 s for these zones (the pass runs only after the
+        others fail). Rejected as unsure: Hu'Xzoi, Alzadaal p2.
+      - The 31 no-fit zones rerun; the every-zone sweep was not rerun
+        (nothing changes for a zone that fit before). Census builds log
+        each try to `window.__pieceLog`.
+      - Now: 169 whole, 18 part, 8 piece, 53 no game map, 14 route maps,
+        23 no fit.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
