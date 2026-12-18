@@ -140,6 +140,8 @@ have them, dungeons a page per floor, and any of them can be saved as a PNG.
 lined up square for square with the game's own map page, in clean, parchment,
 textured or outline looks, with the zone's exits marked. Add your own labels,
 markers, routes and walls, export them to share, and save the page as a PNG.
+**Map** (or **M**) in the 3D view shows the zone's map in the corner with an
+arrow where you are, walking or flying.
 
 **Zone weather** — the game's own skies, sun, moon, stars, clouds, rain, snow,
 fog and time-of-day lighting, in any of a zone's weathers, read from its

@@ -13,6 +13,7 @@ import { sampleKeyFrames } from '../lib/ffxi-dat/GeneratorParser'
 import { buildModel, type BuiltModel } from '../lib/modelBuild'
 import { blinkOverlay, invertRigidMatrix4, newBlinker, poseSkeleton, skinMeshes, type PoseOverlay } from '../lib/skinning'
 import { CollisionWorld } from '../lib/CollisionWorld'
+import { viewPose } from '../lib/viewPose'
 import type { MovementClips } from '../lib/characterModel'
 import { clipsForMotion } from '../lib/motions'
 import { moonFrameFor } from '../lib/vanaTime'
@@ -1402,6 +1403,32 @@ function SkyEnvironment({
     scene.environmentIntensity = enabled ? intensity : 1
   }, [scene, enabled, intensity])
 
+  return null
+}
+
+/**
+ * Reports where you are and which way you face to the corner map (lib/viewPose),
+ * in zone coordinates: the walking body in walk mode, else the camera.
+ */
+function PoseReporter({ body, walking }: { body: React.RefObject<WalkBodyState>; walking: boolean }) {
+  const { camera } = useThree()
+  const dir = useMemo(() => new THREE.Vector3(), [])
+  useFrame(() => {
+    if (walking) {
+      const b = body.current
+      viewPose.x = b.x; viewPose.z = -b.z
+      viewPose.dirX = Math.sin(b.yaw); viewPose.dirZ = -Math.cos(b.yaw)
+    } else {
+      camera.getWorldDirection(dir)
+      const len = Math.hypot(dir.x, dir.z)
+      viewPose.x = camera.position.x; viewPose.z = -camera.position.z
+      // Looking straight down: keep the last facing.
+      if (len > 1e-3) { viewPose.dirX = dir.x / len; viewPose.dirZ = -dir.z / len }
+    }
+    viewPose.walking = walking
+    viewPose.valid = true
+  })
+  useEffect(() => () => { viewPose.valid = false }, [])
   return null
 }
 
@@ -5033,6 +5060,7 @@ export default function ZoneViewer({
         <FlyCamera key={handover} center={center} size={size} onSpeedChange={onFlySpeedChange} keepPose={handover > 0} />
       )}
       {!scene.mapView && <CameraPathPlayer name={zoneName} />}
+      {!scene.mapView && <PoseReporter body={walkBody} walking={scene.cameraMode === 'walk' && !cutscene.request} />}
       {!scene.mapView && <CutscenePlayer zoneId={npcZone?.id ?? null} world={collisionWorld ?? null} />}
 
       {waterFocus && <CameraGoTo target={waterFocus} />}

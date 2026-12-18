@@ -4388,6 +4388,43 @@ rather than solved.
         pages (Promyvion - Holla read 5%).
       - Now: 169 whole, 18 part, 8 piece, 23 by hand (with Throne Room), 53
         no game map, 14 route maps, none without a fit.
+    - **Map maker stage 4a: the corner map, 2026-12-08 (uncommitted).** 0.1.15
+      shipped first (2354141). Ryan asked for "the map with my position".
+      - Zones view: **Map** in the top-right tools, or **M**, opens the
+        zone's map bottom-right with a red arrow for you: the walking body in
+        walk mode (facing where it goes; in first person, where you look once
+        stopped), else the camera. Not in Map view. **Game's page** switches
+        to the game's own page where the zone lines up with one; ◀ ▶ step
+        through the pages; wheel zooms (1-8x; past 1x the map follows you,
+        kept within the page); ⤢ doubles its size. Off the page shown, the
+        arrow waits faded at the edge. Session only (not remembered).
+      - The map is the Maps tab's own: its search moved out of MapViewer
+        into **lib/zoneMapFit.ts** (`loadMapPages`, `readZoneCollision`,
+        `fitZoneMap`, `walkableSeeds`, `zoneParts`, `fitCache`...), so both
+        find the same fit and either's search serves the other for the
+        session. A pure move: Draw: clean on seven test zones (West
+        Ronfaure, Bastok Markets, Castle Oztroja, Silver Sea Remnants,
+        Ruhotz Silvermines, Bibiki Bay, Garlaige Citadel [S]) gave
+        identical notes before and after. The corner map draws clean, with
+        your labels, markers, routes, ink fixes and the exits.
+      - Where you are: `lib/viewPose.ts`, written every frame by
+        ZoneViewer's `PoseReporter`, read by the map at 20 Hz (redrawn only
+        when it changed). Zone (DAT) coordinates: zone (x, z) = scene (x, -z).
+        Checked: the camera put on West Ronfaure's Southern San d'Oria exit
+        reads that exit's x/z exactly and draws on its marker, on both the
+        drawn map and the game's page (the gate in the city wall), facing
+        north when looking north; walking back 10 units moves it 10 south.
+        Census exposes `__viewPose` and `__cornerMap`; `?walkdebug=1` lets a
+        harness walk without pointer lock.
+      - Time to show: 2-12 s the first time a zone is opened in a session
+        (the fit search), then quick. The drawing holds the main thread for
+        about a second, so the 3D view stutters once.
+      - **Limits:** the page is the one the fit search settles on. A dungeon
+        whose whole collision fits one page (Castle Oztroja: page 2) shows
+        that page for every floor; its other pages say "Page N doesn't line
+        up with the zone; showing page 2". Following you from floor to floor
+        needs a fit per floor page: a later stage, with click to jump (4b)
+        and print sizes (5).
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.

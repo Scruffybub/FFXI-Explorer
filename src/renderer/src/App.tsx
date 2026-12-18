@@ -27,6 +27,7 @@ import { cutsceneStore, setCutscenePlayerRace } from './lib/cutscene'
 import { mergeRooms, roomFileIds } from './lib/zoneRooms'
 import { fileIdPath } from './lib/fileTable'
 import { CutsceneOverlay } from './components/CutscenePlayer'
+import CornerMap from './components/CornerMap'
 
 const AO_QUALITY_KEY = 'ffxi-explorer.aoQuality'
 function savedAoQuality(): PostSettings['aoQuality'] {
@@ -251,6 +252,8 @@ export default function App() {
     : null
 
   const [uiHidden, setUiHidden] = useState(false)
+  // The zone's map in a corner of the 3D view, with where you are (M).
+  const [cornerMap, setCornerMap] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -603,6 +606,7 @@ export default function App() {
       if (e.key === 'F11') { e.preventDefault(); void toggleFullscreen() }
       else if (e.key === 'F10') { e.preventDefault(); setUiHidden(h => !h) }
       else if (e.key === 'F12') { e.preventDefault(); void takeScreenshot() }
+      else if (e.code === 'KeyM' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement | null)?.tagName ?? '')) { setCornerMap(v => !v) }
       else if (e.key === 'Escape' && inspecting) { setInspecting(false) }
       else if (e.key === 'Escape' && fullscreen) { void toggleFullscreen() }
     }
@@ -804,9 +808,15 @@ export default function App() {
           />
         )}
         {load.status === 'ready' && <CutsceneOverlay />}
+        {load.status === 'ready' && cornerMap && ffxiPath && selected && (
+          <CornerMap ffxiPath={ffxiPath} zone={selected} onClose={() => setCornerMap(false)} />
+        )}
 
         {load.status === 'ready' && (
           <div className="view-tools">
+            <button className={cornerMap ? 'on' : ''} onClick={() => setCornerMap(v => !v)} title="The zone's map in the corner, with an arrow where you are and the way you face (M)">
+              Map
+            </button>
             <button onClick={() => setUiHidden(h => !h)} title="Hide the panels (F10)">
               {uiHidden ? 'Show panels' : 'Hide panels'}
             </button>
