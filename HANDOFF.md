@@ -4388,7 +4388,7 @@ rather than solved.
         pages (Promyvion - Holla read 5%).
       - Now: 169 whole, 18 part, 8 piece, 23 by hand (with Throne Room), 53
         no game map, 14 route maps, none without a fit.
-    - **Map maker stage 4a: the corner map, 2026-12-08 (uncommitted).** 0.1.15
+    - **Map maker stage 4a: the corner map, 2026-12-08 (00919a8).** 0.1.15
       shipped first (2354141). Ryan asked for "the map with my position".
       - Zones view: **Map** in the top-right tools, or **M**, opens the
         zone's map bottom-right with a red arrow for you: the walking body in
