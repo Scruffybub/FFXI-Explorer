@@ -4489,9 +4489,17 @@ rather than solved.
         only https; `fileExists` refuses "..".
       - **Scene sweep rerun:** 293 zones, 207,944 events; 4,972 of 5,249
         quest and mission scenes raise nothing (ignored ops aside).
-      - **Known, not done:** Electron 33 (45 is current) is the one shipped
-        part with known security faults; the other audit warnings are build
-        tools. ZoneViewer.tsx is 5,100 lines. The renderer bundle is 22 MB,
+      - **Released as 0.1.16** on 2026-12-21 (with the corner map), still on
+        Electron 33.
+      - **Electron 33.4.11 -> 45.8.2, 2026-12-21, after 0.1.16
+        (uncommitted).** No code changes needed. Its npm package no longer
+        downloads the program on install: after `npm install`, run
+        `npx install-electron`. Side by side with 33: same picture (South
+        Gustaberg, West Ronfaure), corner map, movie, video and audio
+        encoders; Bastok Markets with NPCs 63 -> 68 fps, West Ronfaure
+        185 -> 218. The unpacked app grows 407 -> 497 MB.
+      - **Known, not done:** the remaining npm audit warnings are build
+        tools (electron-builder 25, electron-vite 2, vite 5). ZoneViewer.tsx is 5,100 lines. The renderer bundle is 22 MB,
         mostly the resources JSON.
       - **Testing with the window covered:** Chromium stops drawing (rAF
         stalls, visibilityState hidden). Launch with
