@@ -127,9 +127,11 @@ export function poseSkeleton(
   inverseBind: number[][],
   time: number,
   overlay?: PoseOverlay | PoseOverlay[],
+  blend?: MotionBlend,
+  hold?: boolean,
 ): PoseResult {
   const boneCount = skeleton.bones.length
-  const localMats = localPose(skeleton, animations, time, overlay)
+  const localMats = localPose(skeleton, animations, time, overlay, blend, hold)
 
   // Cascade to world space. Bones are ordered parents-first, so a single
   // forward pass suffices.
@@ -180,30 +182,84 @@ export function blinkOverlay(b: Blinker, now: number, eyes: ParsedAnimation[]): 
   return t >= 0 && t < length ? { animations: eyes, time: t } : null
 }
 
+/** The blend where the game's data gives no time (idle to walk and back): a quarter second, xim's 7.5 frames. */
+export const DEFAULT_BLEND = 0.25
+
+/**
+ * Eases a character from the pose it last showed into the motion it plays
+ * now, as the game does (xim SkeletonAnimator): the old pose stands still
+ * while the new motion runs, mixed evenly over the blend's time. A change in
+ * mid-blend starts from the mixed pose. One per character.
+ */
+export class MotionBlend {
+  private key: unknown = null
+  /** Each bone's rotation (4) and position (3) in its parent: as last shown, and as the blend began. */
+  private last: Float64Array | null = null
+  private from: Float64Array | null = null
+  private elapsed = 0
+  private length = 0
+
+  /** Say each frame what plays, by any object that is its own; a new one blends in over `seconds` (0 cuts). */
+  play(key: unknown, seconds: number, delta: number): void {
+    if (key !== this.key) {
+      this.from = this.key !== null && seconds > 0 && this.last ? this.last.slice() : null
+      this.key = key
+      this.elapsed = 0
+      this.length = seconds
+      // A new motion often comes with a hitch, its files just loaded: that frame isn't the blend's.
+      delta = Math.min(delta, 1 / 60)
+    }
+    this.elapsed += delta
+    if (this.elapsed >= this.length) this.from = null
+  }
+
+  /** Out of sight: the next motion starts clean. */
+  reset(): void { this.key = null; this.from = null }
+
+  get blending(): boolean { return this.from !== null }
+
+  /** Mixes the old pose into `pose` (7 numbers a bone), and keeps the result. */
+  mix(pose: Float64Array): void {
+    const a = this.from
+    if (a && a.length === pose.length) {
+      const u = this.elapsed / this.length
+      for (let i = 0; i < pose.length; i += 7) {
+        const q = quatSlerp(a[i], a[i + 1], a[i + 2], a[i + 3], pose[i], pose[i + 1], pose[i + 2], pose[i + 3], u)
+        for (let k = 0; k < 4; k++) pose[i + k] = q[k]
+        for (let k = 4; k < 7; k++) pose[i + k] = a[i + k] + (pose[i + k] - a[i + k]) * u
+      }
+    }
+    if (this.last?.length === pose.length) this.last.set(pose)
+    else this.last = pose.slice()
+  }
+}
+
+/** `hold`: a clip past its end stays there, where it otherwise starts over (a body part shorter than the rest). */
 export function localPose(
   skeleton: ParsedSkeleton,
   animations: ParsedAnimation[],
   time: number,
   overlay?: PoseOverlay | PoseOverlay[],
+  blend?: MotionBlend,
+  hold = false,
 ): number[][] {
   const boneCount = skeleton.bones.length
 
   // Start from the bind pose; animations overwrite only the bones they drive.
-  const localMats: number[][] = new Array(boneCount)
+  const pose = new Float64Array(boneCount * 7)
   for (let i = 0; i < boneCount; i++) {
     const b = skeleton.bones[i]
-    localMats[i] = quatToMatrix(
-      b.rotation[0], b.rotation[1], b.rotation[2], b.rotation[3],
-      b.position[0], b.position[1], b.position[2],
-    )
+    pose.set(b.rotation, i * 7)
+    pose.set(b.position, i * 7 + 4)
   }
 
-  const apply = (list: ParsedAnimation[], t: number) => {
+  const apply = (list: ParsedAnimation[], t: number, hold = false) => {
   for (const anim of list) {
     let j = 0, n = 0, j1 = 0
     if (anim.frameCount > 1) {
       const total = anim.frameCount - 1
-      const frame = ((t * anim.speed * 30) % total + total) % total
+      const f = t * anim.speed * 30
+      const frame = hold && f >= total ? total : (f % total + total) % total
       j = Math.floor(frame)
       n = frame - j
       j1 = Math.min(j + 1, total)
@@ -242,15 +298,21 @@ export function localPose(
         mqx, mqy, mqz, mqw,
         bone.rotation[0], bone.rotation[1], bone.rotation[2], bone.rotation[3],
       )
-      localMats[ab.boneIndex] = quatToMatrix(
-        rx, ry, rz, rw,
-        bone.position[0] + mtx, bone.position[1] + mty, bone.position[2] + mtz,
-      )
+      const o = ab.boneIndex * 7
+      pose[o] = rx; pose[o + 1] = ry; pose[o + 2] = rz; pose[o + 3] = rw
+      pose[o + 4] = bone.position[0] + mtx; pose[o + 5] = bone.position[1] + mty; pose[o + 6] = bone.position[2] + mtz
     }
   }
   }
-  apply(animations, time)
+  apply(animations, time, hold)
+  // Under the face, whose jaw and eyelids keep their own time.
+  blend?.mix(pose)
   for (const o of Array.isArray(overlay) ? overlay : overlay ? [overlay] : []) apply(o.animations, o.time)
+  const localMats: number[][] = new Array(boneCount)
+  for (let i = 0; i < boneCount; i++) {
+    const o = i * 7
+    localMats[i] = quatToMatrix(pose[o], pose[o + 1], pose[o + 2], pose[o + 3], pose[o + 4], pose[o + 5], pose[o + 6])
+  }
   return localMats
 }
 

@@ -4451,8 +4451,8 @@ rather than solved.
         A played-out last motion holds its last frame (wu10 ends exactly
         where wu20 begins), unless it ends near the idle (no shared bone
         more than ~36 degrees off, `STANDING`): then idle. That threshold
-        is a judgement, not data. No blending between motions yet (0x05's
-        u32 blend, 20/30 frames, is still unread): changes of motion snap.
+        is a judgement, not data; since 2026-12-22 the command's own out
+        time decides first (motion blending entry, below).
       - **Numbered parts (0x75, 0xA3).** u32 0 = show, 1 = hide; u16 part
         number, the 4 of wep4. Settled by the files' own names (Zeid's
         won4/wof4, Alexander's show/hide). A model's `init` routine leaves
@@ -4497,7 +4497,47 @@ rather than solved.
         `npx install-electron`. Side by side with 33: same picture (South
         Gustaberg, West Ronfaure), corner map, movie, video and audio
         encoders; Bastok Markets with NPCs 63 -> 68 fps, West Ronfaure
-        185 -> 218. The unpacked app grows 407 -> 497 MB.
+        185 -> 218 (one launch each: within the noise found 2026-12-22, so
+        no speed gain is shown). The unpacked app grows 407 -> 497 MB.
+      - **Motion blending, 2026-12-22 (uncommitted).** `MotionBlend`
+        (lib/skinning): the pose last shown stands still and is mixed evenly
+        into the new motion, under the jaw and eyelids. Used by NPCs,
+        monsters, your character in scenes and in walk mode.
+        - **Times are the game's:** op 0x05 u16 +16 = in (0 = a cut, common:
+          30, 10, 20 frames), u16 +20 = out, back to standing. Names from xim
+          (transitionInTime/OutTime), checked over 27,348 uses in the motion
+          files. Where there is none (idle to walk and back): 0.25 s, xim's
+          default.
+        - **An out time means "then stand":** set on 172 of the player races'
+          355 play-once endings; 160 of them end within STANDING of the idle.
+          The 12 others used to hold wrongly. Kneels, bows and falls have 0.
+          With 0, the STANDING test still decides.
+        - A new motion with a different action on the same clips blends too:
+          the key is the segment, not the clips. Out of view, hidden, or the
+          scene over: no blend.
+        - **Also fixed:** scene actors past 60 yalms froze (ANIMATE_RANGE)
+          and jumped when the camera cut close; body parts shorter than the
+          rest started over (about 120 of 5,800 played-once motions; now they
+          wait at their end, a judgement: xim stretches each part instead).
+        - **Measured** (biggest move of any vertex in one frame, over 0.12;
+          old and new side by side): Bastok Markets 243 16 -> 0, 439 44 -> 9
+          (small), walking and stopping 49 -> 0, footfalls unchanged. The
+          Throne Room fight's remaining big ones are the cuts it asks for
+          (lnd0, as10, pow0: 0) and sword swings. A pose costs about
+          the same (60-75 microseconds either way). `npm test` checks the
+          blend itself.
+        - **Frame rates on this laptop are not comparable run to run.** The
+          same build in Bastok Markets with NPCs gave 145-150 fps some
+          launches and 73-78 others, old and new alike, steady within a
+          launch; plugged in, Balanced. Cause not found (the time is in
+          three's render calls, so the processor). Compare by timing the code
+          itself, or over several launches each.
+        - **Seen, not done:** xim plays a motion over the command's
+          *duration*; ours at the clip's own speed. They agree in about 9 of
+          10; where they don't (many exactly double) ours is likely too fast.
+          And a motion that drives only some body parts leaves the others in
+          the bind pose; the game keeps what they were playing. About 25 of
+          355 player motions leave out a good part of the body.
       - **Known, not done:** the remaining npm audit warnings are build
         tools (electron-builder 25, electron-vite 2, vite 5). ZoneViewer.tsx is 5,100 lines. The renderer bundle is 22 MB,
         mostly the resources JSON.
@@ -5434,7 +5474,8 @@ rather than solved.
         file); its op 0x05 commands play motions `abc?` = every clip named
         abc + a body-part digit in that file, each starting and holding for
         its delay (frames). 0x05 args: name, 0, f32 1.0 (speed), f32 1.0,
-        u32 blend (20/30), u16, u8 at +22: times it plays, 0 = over and
+        u16 at +16: blend in, u16 at +20: blend out (frames, 60 a second),
+        u8 at +22: times it plays, 0 = over and
         over (read backwards here until 2026-12-21, see that entry). Verified: Gwill's thk1 = thk0 (hand to chin) then th10 (ease
         back) over ~3 s, as scheduled. `cutsceneMotion(pose)` gives clips +
         time; NpcStations and the avatar (`override`) play them.

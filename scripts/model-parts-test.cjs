@@ -18,10 +18,15 @@ try {
 } catch { /* never run */ }
 if (!root || !fs.existsSync(path.join(root, 'VTABLE.DAT'))) { console.log('skipped: no FFXI install set'); process.exit(0) }
 
-const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ffxi-test-')), 'dat.cjs')
-buildSync({ entryPoints: [path.join(__dirname, '../src/renderer/src/lib/ffxi-dat/index.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'error' })
-const dat = require(out)
-fs.rmSync(path.dirname(out), { recursive: true })
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ffxi-test-'))
+const load = (file, name) => {
+  const out = path.join(tmp, name + '.cjs')
+  buildSync({ entryPoints: [path.join(__dirname, '../src/renderer/src/lib', file)], bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'error' })
+  return require(out)
+}
+const dat = load('ffxi-dat/index.ts', 'dat')
+const skin = load('skinning.ts', 'skin')
+fs.rmSync(tmp, { recursive: true })
 
 const read = p => { const b = fs.readFileSync(path.join(root, p)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length) }
 let failed = 0
@@ -48,4 +53,29 @@ check(parsed >= 2466, `${parsed} NPC models read (2,466 on 2026-12-21)`)
 check(meshes >= 20023, `${meshes} meshes in them (20,023)`)
 check(hiding >= 166, `${hiding} models with a part to hide (166)`)
 check(bad === 0, `${bad} meshes with an index or texture out of range`)
+
+// Motion blending (lib/skinning MotionBlend), on Zeid: a change of motion must
+// not jump, must arrive exactly on the new motion, and a 0 blend must cut.
+{
+  const m = dat.parseDatFile(read('ROM/7/111.DAT')), inv = m.skeleton.matrices.map(skin.invertRigidMatrix4)
+  const stem = s => m.animations.filter(a => a.name.startsWith(s))
+  const names = [...new Set(m.animations.map(a => a.name.slice(0, 3)))]
+  const at = (clips, t, blend) => skin.poseSkeleton(m.skeleton, clips, inv, t, undefined, blend).worldMats
+  const gap = (a, b) => Math.max(...a.map((x, i) => Math.hypot(x[12] - b[i][12], x[13] - b[i][13], x[14] - b[i][14])))
+  const from = stem('idl')
+  // The motion that starts furthest from the idle.
+  const to = names.map(stem).sort((a, b) => gap(at(b, 0), at(from, 1)) - gap(at(a, 0), at(from, 1)))[0]
+  const change = seconds => {
+    const blend = new skin.MotionBlend()
+    blend.play(from, 0.5, 1 / 60)
+    const before = at(from, 1, blend)
+    let first = null, last
+    for (let f = 0; f < 40; f++) { blend.play(to, seconds, 1 / 60); last = gap(at(to, f / 60, blend), at(to, f / 60)); first ??= gap(at(to, 0, blend), before) }
+    return { first, last }
+  }
+  const cut = change(0), eased = change(0.5)
+  check(cut.first > 0.3 && cut.last === 0, `a 0 blend cuts (${cut.first.toFixed(2)} in one frame)`)
+  check(eased.first < cut.first / 8, `a half-second blend moves ${eased.first.toFixed(2)} in its first frame`)
+  check(eased.last === 0, 'and ends exactly on the new motion')
+}
 process.exit(failed ? 1 : 0)

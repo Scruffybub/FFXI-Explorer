@@ -11,7 +11,7 @@ import { sampleSkyGradient, SYSTEM_SPAWN_DIR } from '../lib/ffxi-dat'
 import { isSkyWeatherMesh, isWaterMesh, weatherStateOf } from '../lib/zoneMeshKinds'
 import { sampleKeyFrames } from '../lib/ffxi-dat/GeneratorParser'
 import { buildModel, type BuiltModel } from '../lib/modelBuild'
-import { blinkOverlay, invertRigidMatrix4, newBlinker, poseSkeleton, skinMeshes, type PoseOverlay } from '../lib/skinning'
+import { blinkOverlay, DEFAULT_BLEND, invertRigidMatrix4, MotionBlend, newBlinker, poseSkeleton, skinMeshes, type PoseOverlay } from '../lib/skinning'
 import { CollisionWorld } from '../lib/CollisionWorld'
 import { viewPose } from '../lib/viewPose'
 import type { MovementClips } from '../lib/characterModel'
@@ -41,7 +41,7 @@ import { setZoneMeshes } from '../lib/zoneExport'
 import { CameraPathPlayer } from './CameraPathPlayer'
 import { cameraPathStore } from '../lib/cameraPath'
 import { CutscenePlayer } from './CutscenePlayer'
-import { cutscenePlayerMotion, cutscenePlayerPose, cutsceneStore, cutsceneTalkTime } from '../lib/cutscene'
+import { cutscenePlayerMotion, cutscenePlayerPose, cutsceneStore, cutsceneTalkTime, type SceneMotion } from '../lib/cutscene'
 import { raceFace, type RaceFace } from '../lib/npcStations'
 import type {
   LightingSettings, PointLightSettings, PostSettings, SceneSettings, SurfaceInfo, ToneMappingMode,
@@ -2673,7 +2673,7 @@ function Avatar({
   character, body, playing, speed, motion, moves, footsteps, override, jaw, blink,
 }: {
   /** Cutscenes: a motion to play instead of the idle (clips and time), when standing. */
-  override?: (idle: ParsedAnimation[]) => { clips: ParsedAnimation[]; time: number } | null
+  override?: (idle: ParsedAnimation[]) => SceneMotion | null
   /** Cutscenes: the jaw laid over the pose while you speak. */
   jaw?: () => PoseOverlay | null
   /** Your race's eyelids (eye3): a blink every few seconds. */
@@ -2692,6 +2692,7 @@ function Avatar({
   const inner = useRef<THREE.Group>(null)
   const time = useRef(0)
   const blinker = useRef(newBlinker())
+  const [blend] = useState(() => new MotionBlend())
   const [built, setBuilt] = useState<BuiltModel | null>(null)
 
   // Build and dispose in one effect — the StrictMode trap documented in
@@ -2792,15 +2793,18 @@ function Avatar({
     }
     let at = time.current
     const scene = !b.moving && override ? override(moves?.idle ?? play) : null
-    if (scene?.clips.length) { play = scene.clips; at = scene.time }
+    if (scene?.clips?.length) { play = scene.clips; at = scene.time }
     if (play.length === 0) return
+    // Hidden by the scene: it comes back without a blend.
+    if (group.current.parent?.visible === false) blend.reset()
+    else blend.play(scene?.key ?? play, scene?.blend ?? DEFAULT_BLEND, delta)
 
     const face: PoseOverlay[] = []
     const talking = jaw?.()
     if (talking) face.push(talking)
     const eyes = blink ? blinkOverlay(blinker.current, clock.elapsedTime, blink) : null
     if (eyes) face.push(eyes)
-    const pose = poseSkeleton(character.skeleton, play, inverseBind, at, face)
+    const pose = poseSkeleton(character.skeleton, play, inverseBind, at, face, blend, scene?.hold)
     skinMeshes(built.skinTargets, pose)
 
     if (feet && footsteps && inner.current && state.current !== 'idle') {

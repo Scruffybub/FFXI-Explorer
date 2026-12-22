@@ -7,7 +7,7 @@ import { partSlot, type ParsedAnimation, type ParsedZone } from '../lib/ffxi-dat
 import type { GeneratorSpawn } from '../lib/ffxi-dat/types'
 import { ZoneEffects } from './WeatherParticles'
 import { buildModel, type BuiltModel } from '../lib/modelBuild'
-import { blinkOverlay, invertRigidMatrix4, newBlinker, poseSkeleton, skinMeshes, type Blinker, type PoseOverlay, type SkinTarget } from '../lib/skinning'
+import { blinkOverlay, DEFAULT_BLEND, invertRigidMatrix4, MotionBlend, newBlinker, poseSkeleton, skinMeshes, type Blinker, type PoseOverlay, type SkinTarget } from '../lib/skinning'
 import { clearNpcModels, loadNpcModel, npcNames, npcStations, sceneActors, type NpcModel } from '../lib/npcStations'
 import { mobSpawns, outAt, pointInRegion, regionHeight } from '../lib/mobSpawns'
 import { cutscenePartShown, cutsceneMotion, cutsceneNpcPose, cutsceneStore, cutsceneTalkTime } from '../lib/cutscene'
@@ -106,6 +106,9 @@ interface Placed {
   facing: number
   /** The motion it plays now: its idle, or a monster's walk. */
   clips: ParsedAnimation[]
+  /** Eases it from one motion into the next; what a scene's action says of that (null: its clips, the usual blend). */
+  blend: MotionBlend
+  action: { key: unknown; blend: number; hold: boolean } | null
   /** A cutscene line it speaks: its jaw's clock (the model's mou4 laid over its pose). */
   talk?: number | null
   /** Its blinks (the model's eye3 every few seconds). */
@@ -113,6 +116,8 @@ interface Placed {
   /** Its numbered parts (Part.slot), and whether each shows outside a scene. */
   parts: { mesh: THREE.Mesh; slot: number; shown: boolean }[]
   roam?: Roam
+  /** A scene has it in hand (followScene). */
+  inScene?: boolean
   /** A stationed NPC's post: its index (the id's low 12 bits, which cutscenes name it by) and where it stands. */
   post?: { index: number; at: [number, number, number]; facing: number; sceneOnly: boolean }
 }
@@ -238,7 +243,7 @@ function place(template: Template, x: number, y: number, z: number, facing: numb
   group.matrixAutoUpdate = false
   // The zone's group turns Y and Z over; the sphere is tested in the world.
   const sphere = new THREE.Sphere(new THREE.Vector3(x, -y, -z), Math.max(template.built.radius * 1.5, 1))
-  return { template, group, geometries, skins, sphere, t: Math.random() * 10, posed: false, since: Math.random() * MOTION_STEP, name: '', at: [x, y, z], facing: group.rotation.y, clips: template.model.idle, blinker: newBlinker(), parts }
+  return { template, group, geometries, skins, sphere, t: Math.random() * 10, posed: false, since: Math.random() * MOTION_STEP, name: '', at: [x, y, z], facing: group.rotation.y, clips: template.model.idle, blend: new MotionBlend(), action: null, blinker: newBlinker(), parts }
 }
 
 /**
@@ -281,9 +286,13 @@ function followScene(npc: Placed): boolean {
   const model = npc.template.model
   // Walking, its walk; an action (tlk0, thk1..), the action's motion at the scene's time; else its idle.
   const motion = pose && !pose.moving ? cutsceneMotion(pose, model.idle) : null
-  const clips = pose?.moving && model.walk.length ? model.walk : motion ? motion.clips : model.idle
+  const clips = pose?.moving && model.walk.length ? model.walk : motion?.clips ?? model.idle
   if (npc.clips !== clips) { npc.clips = clips; npc.posed = false }
-  if (motion) { npc.t = motion.time; npc.since = MOTION_STEP }
+  // The scene over, it is back at its post at once.
+  if (!pose && npc.inScene) npc.blend.reset()
+  npc.inScene = !!pose
+  npc.action = motion
+  if (motion?.clips) { npc.t = motion.time; npc.since = MOTION_STEP }
   npc.talk = pose && model.mouth.length ? cutsceneTalkTime(pose) : null
   // Its numbered parts as the scene has switched them, else as its model starts.
   for (const p of npc.parts) p.mesh.visible = pose ? cutscenePartShown(post.index, pose, p.slot, p.shown) : p.shown
@@ -563,7 +572,7 @@ export function NpcStations({ root, zoneId, world, effectRange = null, npcs = tr
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     frustum.setFromProjectionMatrix(viewProjection)
     for (const npc of placed) {
-      if (npc.post && followScene(npc)) { npc.group.visible = false; continue }
+      if (npc.post && followScene(npc)) { npc.group.visible = false; npc.blend.reset(); continue }
       let distance = npc.sphere.center.distanceTo(camera.position)
       if (npc.roam) {
         if (!npc.roam.active || npc.roam.lost) { npc.group.visible = false; continue }
@@ -574,13 +583,15 @@ export function NpcStations({ root, zoneId, world, effectRange = null, npcs = tr
       }
       const inView = distance < DRAW_RANGE && frustum.intersectsSphere(npc.sphere)
       npc.group.visible = inView
-      if (!inView) continue
+      if (!inView) { npc.blend.reset(); continue }
+      npc.blend.play(npc.action?.key ?? npc.clips, npc.action?.blend ?? DEFAULT_BLEND, delta)
       const { model, inverseBind } = npc.template
       const skeleton = model.model.skeleton
       if (!skeleton || !inverseBind || !npc.skins.length) continue
       // Without an idle it is posed once, in its bind pose: unposed, the
       // parser's bone-local vertices would draw collapsed.
-      const near = npc.clips.length > 0 && distance < ANIMATE_RANGE
+      // A scene's actors always move: frozen in a wide shot, they jumped when the camera cut close.
+      const near = npc.clips.length > 0 && (npc.inScene || distance < ANIMATE_RANGE)
       if (!near && npc.posed) continue
       if (near) npc.t += delta
       npc.since += delta
@@ -591,7 +602,7 @@ export function NpcStations({ root, zoneId, world, effectRange = null, npcs = tr
       if (npc.talk != null) face.push({ animations: npc.template.model.mouth, time: npc.talk })
       const blink = near ? blinkOverlay(npc.blinker, now, npc.template.model.blink) : null
       if (blink) face.push(blink)
-      skinMeshes(npc.skins, poseSkeleton(skeleton, npc.clips, inverseBind, npc.t, face))
+      skinMeshes(npc.skins, poseSkeleton(skeleton, npc.clips, inverseBind, npc.t, face, npc.blend, npc.action?.hold))
       for (const g of npc.geometries) g.getAttribute('position').needsUpdate = true
       npc.posed = true
     }

@@ -6,6 +6,7 @@ import { lsbName, npcMarks, npcModelFileId, npcStations, sceneActors } from './n
 import type { CollisionWorld } from './CollisionWorld'
 import { parseAnimationDat, SKELETON_PATHS, type ParsedAnimation } from './ffxi-dat'
 import animationPaths from '../../../../resources/animation-paths.json'
+import { DEFAULT_BLEND } from './skinning'
 import { sceneName } from './sceneNames'
 import { sceneEffects } from './triggeredEffects'
 
@@ -83,13 +84,20 @@ interface SchedCommand {
    * they began and all but three are their action's last; 90% of the 1s don't.
    */
   speed: number; plays: number
+  /**
+   * Op 0x05's blends, frames: into it (u16 at +16, 0 = a cut), and out of it
+   * back to standing (u16 at +20, 0 = none given). xim's names; its out time
+   * is set on 172 of the player races' 355 play-once endings, and those end
+   * standing or all but.
+   */
+  blendIn: number; blendOut: number
   /** The argument bytes (after the 8-byte head). */
   raw: Uint8Array
 }
 /** A loaded file's cameras, schedulers and animations (event files and motion files alike). */
 interface Lib { cameras: Map<string, CameraKey[]>; schedulers: Map<string, SchedCommand[]>; clips: ParsedAnimation[] }
 /** One motion of an actor's action, scene seconds. */
-interface Segment { start: number; end: number; clips: ParsedAnimation[]; plays: number; speed: number }
+interface Segment { start: number; end: number; clips: ParsedAnimation[]; plays: number; speed: number; blendIn: number; blendOut: number }
 interface Running { name: string; start: number; end: number }
 
 export interface CutsceneMessage { speaker: string | null; text: string; choices?: string[] }
@@ -321,6 +329,7 @@ function readScheduler(v: DataView, start: number, end: number): SchedCommand[] 
     out.push({
       op, delay: v.getUint16(c + 4, true), duration: v.getUint16(c + 6, true), name, rgba,
       speed: motion ? v.getFloat32(args + 8, true) || 1 : 1, plays: motion ? v.getUint8(args + 22) & 0x7f : 1,
+      blendIn: motion ? v.getUint16(args + 16, true) : 0, blendOut: motion ? v.getUint16(args + 20, true) : 0,
       raw: new Uint8Array(v.buffer, v.byteOffset + args, Math.max(0, Math.min(end, c + words * 4) - args)),
     })
     if (op === 0) break
@@ -393,14 +402,23 @@ export function cutsceneNpcPose(index: number): ActorPose | null {
   return current?.npcPose(index) ?? null
 }
 /**
+ * What an actor plays now: `clips` (null: its idle) at `time` seconds,
+ * blended in over `blend` seconds when `key` is new (MotionBlend). `hold`:
+ * its body parts wait at their ends for the longest (localPose); in about
+ * 120 of the scene files' 5,800 played-once motions they differ in length.
+ */
+export interface SceneMotion { clips: ParsedAnimation[] | null; time: number; key: unknown; blend: number; hold: boolean }
+
+/**
  * The motion an actor plays now, and how far in (seconds): its action's
  * motions in turn, each repeating as often as the action says (0 = until
  * something else plays). One that has played out holds its last frame (a
- * kneel, a fall), unless it ends as the actor stands, when it is back to
- * `idle`: null. The Shadow Lord wakes (wu10), holds, then rises (wu20) from
- * exactly there; a thinker's thk2 lowers the hand and he stands.
+ * kneel, a fall), unless the action blends out of it or it ends as the
+ * actor stands, when it is back to `idle`. The Shadow Lord wakes (wu10),
+ * holds, then rises (wu20) from exactly there; a thinker's thk2 lowers the
+ * hand and he stands. Null with no action.
  */
-export function cutsceneMotion(pose: ActorPose, idle: ParsedAnimation[]): { clips: ParsedAnimation[]; time: number } | null {
+export function cutsceneMotion(pose: ActorPose, idle: ParsedAnimation[]): SceneMotion | null {
   const a = pose.action, now = current?.time ?? 0
   if (!a?.segments.length) return null
   let seg = a.segments[0]
@@ -409,11 +427,14 @@ export function cutsceneMotion(pose: ActorPose, idle: ParsedAnimation[]): { clip
   if (seg.plays) {
     const length = Math.max(...seg.clips.map(c => (c.frameCount - 1) / (30 * (c.speed || 1))))
     if (time >= length * seg.plays) {
-      if (seg === a.segments[a.segments.length - 1] && endsStanding(seg.clips, idle)) return null
+      if (seg === a.segments[a.segments.length - 1] && (seg.blendOut || endsStanding(seg.clips, idle))) {
+        return { clips: null, time: 0, key: idle, blend: seg.blendOut / FPS || DEFAULT_BLEND, hold: false }
+      }
       time = Math.max(0, length - 1e-3)
-    }
+    } else if (length > 0) time %= length
   }
-  return { clips: seg.clips, time }
+  // Its own blend as it starts; back to it later (after a walk), the usual one.
+  return { clips: seg.clips, time, key: seg, blend: now - seg.start < 0.5 ? seg.blendIn / FPS : DEFAULT_BLEND, hold: seg.plays > 0 }
 }
 /**
  * True if `clips` end near `idle`'s first pose: no bone they share turned
@@ -459,7 +480,7 @@ export function cutsceneTalkTime(pose: ActorPose): number | null {
 }
 
 /** Your character's motion now (cutsceneMotion), or null. */
-export function cutscenePlayerMotion(idle: ParsedAnimation[]): { clips: ParsedAnimation[]; time: number } | null {
+export function cutscenePlayerMotion(idle: ParsedAnimation[]): SceneMotion | null {
   const p = current?.poses.get(PLAYER)
   return p ? cutsceneMotion(p, idle) : null
 }
@@ -1000,12 +1021,12 @@ export class CutsceneRun {
       if (c.op === 0x05) {
         const stem = c.name.slice(0, 3)
         const clips = (lib.clips.some(a => a.name.startsWith(stem)) ? lib : libs.find(l => l.clips.some(a => a.name.startsWith(stem))))?.clips.filter(a => a.name.startsWith(stem)) ?? []
-        if (clips.length) segments.push({ start: t, end: t + c.duration / FPS, clips, plays: c.plays, speed: c.speed })
+        if (clips.length) segments.push({ start: t, end: t + c.duration / FPS, clips, plays: c.plays, speed: c.speed, blendIn: c.blendIn, blendOut: c.blendOut })
       }
       t += c.delay / FPS
     }
     if (segments.length) p.action = { name: tag, segments }
-    this.probe?.act?.(this.now, actor, tag, [lib.schedulers.get(tag)!.map(c => c.op.toString(16) + ":" + c.name + "@" + c.delay + ([0x05, 0x02, 0x01, 0x00].includes(c.op) ? "" : "[" + [...c.raw].map(x => x.toString(16).padStart(2, "0")).join(" ") + "]")).join(" "), ...segments.map(s => `${s.clips.map(c => c.name + "(" + ((c.frameCount - 1) / (30 * (c.speed || 1))).toFixed(2) + "s)").join("+")} ${(s.start - this.now).toFixed(2)}-${(s.end - this.now).toFixed(2)}${s.plays ? ` plays ${s.plays}` : " loops"} x${s.speed}`)])
+    this.probe?.act?.(this.now, actor, tag, [lib.schedulers.get(tag)!.map(c => c.op.toString(16) + ":" + c.name + "@" + c.delay + ([0x05, 0x02, 0x01, 0x00].includes(c.op) ? "" : "[" + [...c.raw].map(x => x.toString(16).padStart(2, "0")).join(" ") + "]")).join(" "), ...segments.map(s => `${s.clips.map(c => c.name + "(" + ((c.frameCount - 1) / (30 * (c.speed || 1))).toFixed(2) + "s)").join("+")} ${(s.start - this.now).toFixed(2)}-${(s.end - this.now).toFixed(2)}${s.plays ? ` plays ${s.plays}` : " loops"} x${s.speed} blend ${s.blendIn}/${s.blendOut}`)])
     this.running = this.running.filter(x => x.name !== tag)
     this.running.push({ name: tag, start: this.now, end: t })
     return true
