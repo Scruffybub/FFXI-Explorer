@@ -4499,7 +4499,7 @@ rather than solved.
         encoders; Bastok Markets with NPCs 63 -> 68 fps, West Ronfaure
         185 -> 218 (one launch each: within the noise found 2026-12-22, so
         no speed gain is shown). The unpacked app grows 407 -> 497 MB.
-      - **Motion blending, 2026-12-22 (uncommitted).** `MotionBlend`
+      - **Motion blending, 2026-12-22 (committed 49a0ff2).** `MotionBlend`
         (lib/skinning): the pose last shown stands still and is mixed evenly
         into the new motion, under the jaw and eyelids. Used by NPCs,
         monsters, your character in scenes and in walk mode.
