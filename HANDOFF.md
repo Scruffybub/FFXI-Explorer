@@ -4425,7 +4425,7 @@ rather than solved.
         up with the zone; showing page 2". Following you from floor to floor
         needs a fit per floor page: a later stage, with click to jump (4b)
         and print sizes (5).
-    - **Shadow Lord scene, and what it uncovered, 2026-12-17..21 (uncommitted).**
+    - **Shadow Lord scene, and what it uncovered, 2026-12-17..21 (committed 40a4614).**
       Ryan played Throne Room, NPC 279, event 6 (5-2, Zeid and the Shadow
       Lord) and saw "animation looping, texture issues, weapon models present
       that shouldn't exist". The first pass (12-17) guessed at two of the
@@ -4477,7 +4477,7 @@ rather than solved.
         mesh named for it.
       - Still open here: 0x28 in Zeid's kam1. Event op 0x73 casts magic on
         an actor (XiEvents), not shown yet, 334 scenes; 0x76 only waits.
-    - **Health check, 2026-12-21 (uncommitted).** Ryan asked for a full look.
+    - **Health check, 2026-12-21 (committed 40a4614).** Ryan asked for a full look.
       - **Fixed:** `npm test` (typecheck, version cases,
         `scripts/model-parts-test.cjs` over every NPC model) and
         `npm run typecheck`, clean for the first time (two old errors had been
