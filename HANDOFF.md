@@ -4492,7 +4492,7 @@ rather than solved.
       - **Released as 0.1.16** on 2026-12-21 (with the corner map), still on
         Electron 33.
       - **Electron 33.4.11 -> 45.8.2, 2026-12-21, after 0.1.16
-        (uncommitted).** No code changes needed. Its npm package no longer
+        (committed d7607b7).** No code changes needed. Its npm package no longer
         downloads the program on install: after `npm install`, run
         `npx install-electron`. Side by side with 33: same picture (South
         Gustaberg, West Ronfaure), corner map, movie, video and audio
