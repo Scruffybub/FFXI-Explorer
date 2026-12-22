@@ -3,19 +3,21 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
 import type { CollisionWorld } from '../lib/CollisionWorld'
-import type { ParsedAnimation, ParsedZone } from '../lib/ffxi-dat'
+import { partSlot, type ParsedAnimation, type ParsedZone } from '../lib/ffxi-dat'
 import type { GeneratorSpawn } from '../lib/ffxi-dat/types'
 import { ZoneEffects } from './WeatherParticles'
 import { buildModel, type BuiltModel } from '../lib/modelBuild'
 import { blinkOverlay, invertRigidMatrix4, newBlinker, poseSkeleton, skinMeshes, type Blinker, type PoseOverlay, type SkinTarget } from '../lib/skinning'
 import { clearNpcModels, loadNpcModel, npcNames, npcStations, sceneActors, type NpcModel } from '../lib/npcStations'
 import { mobSpawns, outAt, pointInRegion, regionHeight } from '../lib/mobSpawns'
-import { cutsceneMotion, cutsceneNpcPose, cutsceneStore, cutsceneTalkTime } from '../lib/cutscene'
+import { cutscenePartShown, cutsceneMotion, cutsceneNpcPose, cutsceneStore, cutsceneTalkTime } from '../lib/cutscene'
 
 /** Diagnostics: ?npcfx=<n> runs only the nth NPC effect set (__npcFx), ?npcfxdrop=a,b leaves those generators out. */
 const FXDBG = new URLSearchParams(window.location.search).get('npcfx')
 const FXDROP = (new URLSearchParams(window.location.search).get('npcfxdrop') ?? '').split(',').filter(Boolean)
 const CENSUS = new URLSearchParams(window.location.search).get('census') === '1'
+/** ?splitparts=1 (census): one mesh per model part, named for it, to find a part on screen. */
+const SPLIT_PARTS = CENSUS && new URLSearchParams(window.location.search).get('splitparts') === '1'
 
 /**
  * Scene -> NPCs: the zone's NPCs standing at their posts (lib/npcStations),
@@ -71,6 +73,10 @@ interface Part {
   material: THREE.Material
   /** Each skinned source mesh's place in the merged vertices. */
   skins: { offset: number; skin: SkinTarget }[]
+  /** A numbered part (wep0: 0, wep4: 4), which the game shows and hides by its number. */
+  slot: number | null
+  /** Its source meshes' part names (hh_b, wep0..), joined: the copies' names. */
+  name: string
 }
 
 interface Template {
@@ -104,6 +110,8 @@ interface Placed {
   talk?: number | null
   /** Its blinks (the model's eye3 every few seconds). */
   blinker: Blinker
+  /** Its numbered parts (Part.slot), and whether each shows outside a scene. */
+  parts: { mesh: THREE.Mesh; slot: number; shown: boolean }[]
   roam?: Roam
   /** A stationed NPC's post: its index (the id's low 12 bits, which cutscenes name it by) and where it stands. */
   post?: { index: number; at: [number, number, number]; facing: number; sceneOnly: boolean }
@@ -174,7 +182,7 @@ function makeTemplate(model: NpcModel): Template {
   const groups = new Map<string, THREE.Mesh[]>()
   for (const mesh of built.meshes) {
     const mat = mesh.material as THREE.MeshStandardMaterial
-    const key = (mat.map?.uuid ?? 'none') + '|' + mat.alphaTest
+    const key = (mat.map?.uuid ?? 'none') + '|' + mat.alphaTest + (/^wep/.test(mesh.name) || SPLIT_PARTS ? '|' + mesh.name : '')
     const list = groups.get(key)
     if (list) list.push(mesh)
     else groups.set(key, [mesh])
@@ -189,7 +197,7 @@ function makeTemplate(model: NpcModel): Template {
       if (skin) skins.push({ offset, skin })
       offset += mesh.geometry.getAttribute('position').count
     }
-    parts.push({ geometry: mergeMeshes(meshes), material: meshes[0].material as THREE.Material, skins })
+    parts.push({ geometry: mergeMeshes(meshes), material: meshes[0].material as THREE.Material, skins, slot: partSlot(meshes[0].name), name: meshes.map(m => m.name).join('+') })
   }
   return { built, model, parts, inverseBind: model.model.skeleton?.matrices.map(invertRigidMatrix4) ?? null }
 }
@@ -202,6 +210,7 @@ function place(template: Template, x: number, y: number, z: number, facing: numb
   group.rotation.y = (facing / 256) * Math.PI * 2
   const geometries: THREE.BufferGeometry[] = []
   const skins: SkinTarget[] = []
+  const parts: Placed['parts'] = []
   for (const part of template.parts) {
     // Skinned parts get their own vertices; still ones share the template's.
     const geometry = part.skins.length ? part.geometry.clone() : part.geometry
@@ -213,8 +222,14 @@ function place(template: Template, x: number, y: number, z: number, facing: numb
       }
     }
     const copy = new THREE.Mesh(geometry, part.material)
+    copy.name = part.name
     copy.frustumCulled = false
     copy.matrixAutoUpdate = false
+    if (part.slot !== null) {
+      const shown = !template.model.model.hidden?.has(part.slot)
+      copy.visible = shown
+      parts.push({ mesh: copy, slot: part.slot, shown })
+    }
     group.add(copy)
   }
   // NPCs never move: their matrices are worked out once, not every frame
@@ -223,7 +238,7 @@ function place(template: Template, x: number, y: number, z: number, facing: numb
   group.matrixAutoUpdate = false
   // The zone's group turns Y and Z over; the sphere is tested in the world.
   const sphere = new THREE.Sphere(new THREE.Vector3(x, -y, -z), Math.max(template.built.radius * 1.5, 1))
-  return { template, group, geometries, skins, sphere, t: Math.random() * 10, posed: false, since: Math.random() * MOTION_STEP, name: '', at: [x, y, z], facing: group.rotation.y, clips: template.model.idle, blinker: newBlinker() }
+  return { template, group, geometries, skins, sphere, t: Math.random() * 10, posed: false, since: Math.random() * MOTION_STEP, name: '', at: [x, y, z], facing: group.rotation.y, clips: template.model.idle, blinker: newBlinker(), parts }
 }
 
 /**
@@ -265,11 +280,13 @@ function followScene(npc: Placed): boolean {
   if (x !== npc.at[0] || y !== npc.at[1] || z !== npc.at[2] || facing !== npc.facing) moveTo(npc, x, y, z, facing)
   const model = npc.template.model
   // Walking, its walk; an action (tlk0, thk1..), the action's motion at the scene's time; else its idle.
-  const motion = pose && !pose.moving ? cutsceneMotion(pose) : null
+  const motion = pose && !pose.moving ? cutsceneMotion(pose, model.idle) : null
   const clips = pose?.moving && model.walk.length ? model.walk : motion ? motion.clips : model.idle
   if (npc.clips !== clips) { npc.clips = clips; npc.posed = false }
   if (motion) { npc.t = motion.time; npc.since = MOTION_STEP }
   npc.talk = pose && model.mouth.length ? cutsceneTalkTime(pose) : null
+  // Its numbered parts as the scene has switched them, else as its model starts.
+  for (const p of npc.parts) p.mesh.visible = pose ? cutscenePartShown(post.index, pose, p.slot, p.shown) : p.shown
   if (npc.talk !== null) npc.since = MOTION_STEP
   return pose ? !!pose.hidden : post.sceneOnly
 }

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
-import type { ParsedDatFile } from '../lib/ffxi-dat'
+import { partSlot, type ParsedDatFile } from '../lib/ffxi-dat'
 import { invertRigidMatrix4, poseSkeleton, skinMeshes } from '../lib/skinning'
 import { clipsForMotion } from '../lib/motions'
 import type { ModelSettings, ToneMappingMode } from '../lib/settings'
@@ -223,6 +223,15 @@ export function ModelViewer({
       animations: model.animations.length,
     })
   }, [model, built, onStats])
+
+  // The parts the game starts hidden: shown on request.
+  useEffect(() => {
+    if (!built || !model?.hidden) return
+    for (const mesh of built.meshes) {
+      const slot = partSlot(mesh.name)
+      if (slot !== null && model.hidden.has(slot)) mesh.visible = settings.showHidden
+    }
+  }, [built, model, settings.showHidden])
 
   // Material tweaks apply in place rather than rebuilding the model — a rebuild
   // would reallocate every geometry and restart the animation.

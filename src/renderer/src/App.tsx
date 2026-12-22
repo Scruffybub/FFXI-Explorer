@@ -156,7 +156,10 @@ export default function App() {
     w.__character = character ? { loaded: character.loaded, failed: character.failed } : null
     w.__setSpec = (patch: Partial<CharacterSpec>) => setCharSpec(s => ({ ...s, ...patch }))
     // The scene sweep (scripts/cutscene-sweep.cjs): a zone's events run headless.
+    w.__lookPath = (root: string, look: number) => Promise.all([import('./lib/fileTable'), import('./lib/npcStations')]).then(([f, n]) => f.fileIdPath(root, n.npcModelFileId(look)))
+    w.__parseLook = (root: string, path: string) => Promise.all([import('./lib/ffxi-dat')]).then(async ([d]) => d.parseDatFile(await window.ffxi.readDat(root, path)))
     w.__sweep = (root: string, zoneId: number) => import('./lib/cutsceneSweep').then(m => m.sweepZone(root, zoneId))
+    w.__traceEvent = (root: string, zoneId: number, actor: number, id: number) => import('./lib/cutsceneSweep').then(m => m.traceEvent(root, zoneId, actor, id))
   }, [character])
 
   // Walk mode's idle, walk and run, for the character's race.

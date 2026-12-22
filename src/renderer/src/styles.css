@@ -1280,3 +1280,19 @@ select {
 .corner-map-page { position: absolute; inset: 0; width: 100%; height: 100%; }
 .corner-map-note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 14px; background: rgba(10, 12, 17, 0.9); color: var(--muted); font-size: 11px; text-align: center; }
 .corner-map-notice { padding: 3px 8px 5px; font-size: 11px; color: var(--muted); }
+
+/* ── Crash screen (components/CrashScreen) ── */
+.crash-screen {
+  position: fixed; inset: 0; z-index: 10000;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  padding: 40px; text-align: center;
+  background: #0b0d12; color: #e8e4d8;
+}
+.crash-screen h1 { margin: 0; font-size: 22px; }
+.crash-screen p { margin: 0; }
+.crash-screen pre {
+  max-width: 760px; max-height: 40vh; overflow: auto; margin: 0; padding: 12px;
+  text-align: left; white-space: pre-wrap; font-size: 12px;
+  background: rgba(255, 255, 255, 0.06); border-radius: 4px;
+}
+.crash-screen > div { display: flex; gap: 10px; }

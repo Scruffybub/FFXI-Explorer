@@ -2673,7 +2673,7 @@ function Avatar({
   character, body, playing, speed, motion, moves, footsteps, override, jaw, blink,
 }: {
   /** Cutscenes: a motion to play instead of the idle (clips and time), when standing. */
-  override?: () => { clips: ParsedAnimation[]; time: number } | null
+  override?: (idle: ParsedAnimation[]) => { clips: ParsedAnimation[]; time: number } | null
   /** Cutscenes: the jaw laid over the pose while you speak. */
   jaw?: () => PoseOverlay | null
   /** Your race's eyelids (eye3): a blink every few seconds. */
@@ -2791,7 +2791,7 @@ function Avatar({
       time.current += delta * speed
     }
     let at = time.current
-    const scene = !b.moving && override ? override() : null
+    const scene = !b.moving && override ? override(moves?.idle ?? play) : null
     if (scene?.clips.length) { play = scene.clips; at = scene.time }
     if (play.length === 0) return
 
@@ -4938,8 +4938,6 @@ export default function ZoneViewer({
    * save-and-restore bookkeeping to get wrong.
    */
   const effectiveFog = scene.mapView ? 0 : scene.fogDensity
-
-  const cx = center.x, cy = center.y, cz = center.z
 
   return (
     <Canvas

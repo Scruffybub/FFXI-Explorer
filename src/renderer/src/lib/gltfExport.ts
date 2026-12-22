@@ -52,6 +52,8 @@ export async function exportGlb(model: ParsedDatFile, name: string): Promise<Arr
 
     const meshes: THREE.Mesh[] = []
     for (const mesh of built.meshes) {
+      // As the viewer shows it: without the parts the game starts hidden.
+      if (!mesh.visible) continue
       const geometry = mesh.geometry.clone()
       const target = built.skinTargets.find(t => t.positions === mesh.geometry.getAttribute('position').array)
       let out: THREE.Mesh

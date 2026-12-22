@@ -4,6 +4,7 @@ export { parseZoneFile, parseZoneCollision, parseZoneLines, type ZoneLine, block
 export { parseMinimapDat } from './MinimapParser'
 export { parseMzbCollision } from './CollisionParser'
 export { parseDatFile, parseSkeletonDat, hasAnimations, readFootSound } from './DatFile'
+export { partSlot } from './EffectRoutineParser'
 export { SKELETON_PATHS } from './SkeletonParser'
 export { parseAnimationDat } from './AnimationParser'
 export type { ParsedDatFile, ParsedMesh, ParsedSkeleton, ParsedAnimation, AnimationBone } from './types'

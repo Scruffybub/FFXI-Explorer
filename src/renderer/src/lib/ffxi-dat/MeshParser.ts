@@ -66,6 +66,8 @@ interface FaceUV {
   u1: number; v1: number
   u2: number; v2: number
   u3: number; v3: number
+  /** The texture named by the last texture change before this face (null before any). */
+  t?: string | null
 }
 
 /**
@@ -165,7 +167,7 @@ function parsePolygonCommands(
       pos += 4
       for (let k = 0; k < ws; k++) {
         reader.seek(pos)
-        faces.push(readFaceUV(reader))
+        faces.push({ ...readFaceUV(reader), t: textureName })
         pos += 30
       }
       continue
@@ -200,9 +202,9 @@ function parsePolygonCommands(
         const a = stripVerts[k], b = stripVerts[k + 1], c = stripVerts[k + 2]
         if (a.idx === b.idx || b.idx === c.idx || a.idx === c.idx) continue
         if (k % 2 === 0) {
-          faces.push({ i1: a.idx, i2: b.idx, i3: c.idx, u1: a.u, v1: a.v, u2: b.u, v2: b.v, u3: c.u, v3: c.v })
+          faces.push({ i1: a.idx, i2: b.idx, i3: c.idx, u1: a.u, v1: a.v, u2: b.u, v2: b.v, u3: c.u, v3: c.v, t: textureName })
         } else {
-          faces.push({ i1: a.idx, i2: c.idx, i3: b.idx, u1: a.u, v1: a.v, u2: c.u, v2: c.v, u3: b.u, v3: b.v })
+          faces.push({ i1: a.idx, i2: c.idx, i3: b.idx, u1: a.u, v1: a.v, u2: c.u, v2: c.v, u3: b.u, v3: b.v, t: textureName })
         }
       }
       continue
@@ -616,7 +618,17 @@ export function parseVertexBlock(
   const { faces, textureName } = parsePolygonCommands(reader, dataOffset, hdr.offsetPoly, hdr.polySuu)
   if (faces.length === 0) return []
 
-  const materialIndex = textureName ? (textureMap.get(textureName) ?? 0) : 0
+  // A block can change texture between its triangle lists (the Shadow Lord's
+  // body draws from maou, mao1 and mao2): one mesh per texture, in the order
+  // they first appear. Faces before any change take the block's last texture,
+  // which was every face's texture before (2026-12-17).
+  const groups = new Map<string | null, FaceUV[]>()
+  for (const f of faces) {
+    const k = f.t ?? textureName
+    let g = groups.get(k)
+    if (!g) groups.set(k, (g = []))
+    g.push(f)
+  }
   const meshes: ParsedMesh[] = []
 
   if (!skelMatrices) {
@@ -625,13 +637,16 @@ export function parseVertexBlock(
       ...mv1Data,
       ...mv2Data.map(s => ({ x: s.x1, y: s.y1, z: s.z1, nx: s.nx1, ny: s.ny1, nz: s.nz1 })),
     ]
-    const { positions, normals, uvs } = expandFaces(rawVerts, faces, false)
-    meshes.push({
-      vertices: positions, normals, uvs,
-      indices: sequentialIndices(positions.length / 3),
-      boneIndices: new Uint8Array(0), boneWeights: new Float32Array(0),
-      materialIndex,
-    })
+    for (const [name, group] of groups) {
+      const materialIndex = name ? (textureMap.get(name) ?? 0) : 0
+      const { positions, normals, uvs } = expandFaces(rawVerts, group, false)
+      meshes.push({
+        vertices: positions, normals, uvs,
+        indices: sequentialIndices(positions.length / 3),
+        boneIndices: new Uint8Array(0), boneWeights: new Float32Array(0),
+        materialIndex,
+      })
+    }
   } else {
     const isIndirect = !!(hdr.type & 0x80)
 
@@ -641,39 +656,48 @@ export function parseVertexBlock(
     const origVerts = transformVertices(noB1, noB2, mv1Data, mv2Data, boneAssign, boneTbl, skelMatrices, false, isIndirect)
     const skin = buildSkinningArrays(noB1, noB2, boneAssign, boneTbl, isIndirect, false)
     const dualBone = buildDualBoneArrays(noB1, noB2, mv1Data, mv2Data, boneAssign, false)
-    const orig = expandFaces(origVerts, faces, false, skin.boneIndices, skin.boneWeights, dualBone)
-    meshes.push({
-      vertices: orig.positions, normals: orig.normals, uvs: orig.uvs,
-      indices: sequentialIndices(orig.positions.length / 3),
-      boneIndices: orig.boneIndices, boneWeights: orig.boneWeights,
-      materialIndex,
-      dualBoneLocalPos1: orig.dualBoneLocalPos1,
-      dualBoneLocalPos2: orig.dualBoneLocalPos2,
-      dualBoneWeights: orig.dualBoneWeights,
-    })
 
     // Mirrored half — pre-baked to world space with mirrored bone matrices,
     // but assigned the SAME (leftL) bone indices as the original half.
     // At bind pose: inverseBind * bind = identity, so mirror positions are preserved.
     // During animation: both halves move together (correct for symmetric anims).
+    let mirrorParts: { verts: RawVert[]; skin: ReturnType<typeof buildSkinningArrays>; dual: ReturnType<typeof buildDualBoneArrays> } | null = null
     if (hdr.flip !== 0) {
       const hasDualBone = noB2 > 0
-      const mirrorVerts = transformVertices(noB1, noB2, mv1Data, mv2Data, boneAssign, boneTbl, skelMatrices, true, isIndirect)
       // When dual-bone data exists, the mirror half needs the actual mirror bone indices
       // (rightL/rightH) because the dual-bone path transforms bone-local positions directly
       // by world matrices. Without dual-bone, the deformation-matrix approach needs leftL bones.
-      const mirrorSkin = buildSkinningArrays(noB1, noB2, boneAssign, boneTbl, isIndirect, hasDualBone)
-      const mirrorDualBone = buildDualBoneArrays(noB1, noB2, mv1Data, mv2Data, boneAssign, true)
-      const mirror = expandFaces(mirrorVerts, faces, true, mirrorSkin.boneIndices, mirrorSkin.boneWeights, mirrorDualBone)
+      mirrorParts = {
+        verts: transformVertices(noB1, noB2, mv1Data, mv2Data, boneAssign, boneTbl, skelMatrices, true, isIndirect),
+        skin: buildSkinningArrays(noB1, noB2, boneAssign, boneTbl, isIndirect, hasDualBone),
+        dual: buildDualBoneArrays(noB1, noB2, mv1Data, mv2Data, boneAssign, true),
+      }
+    }
+
+    for (const [name, group] of groups) {
+      const materialIndex = name ? (textureMap.get(name) ?? 0) : 0
+      const orig = expandFaces(origVerts, group, false, skin.boneIndices, skin.boneWeights, dualBone)
       meshes.push({
-        vertices: mirror.positions, normals: mirror.normals, uvs: mirror.uvs,
-        indices: sequentialIndices(mirror.positions.length / 3),
-        boneIndices: mirror.boneIndices, boneWeights: mirror.boneWeights,
+        vertices: orig.positions, normals: orig.normals, uvs: orig.uvs,
+        indices: sequentialIndices(orig.positions.length / 3),
+        boneIndices: orig.boneIndices, boneWeights: orig.boneWeights,
         materialIndex,
-        dualBoneLocalPos1: mirror.dualBoneLocalPos1,
-        dualBoneLocalPos2: mirror.dualBoneLocalPos2,
-        dualBoneWeights: mirror.dualBoneWeights,
+        dualBoneLocalPos1: orig.dualBoneLocalPos1,
+        dualBoneLocalPos2: orig.dualBoneLocalPos2,
+        dualBoneWeights: orig.dualBoneWeights,
       })
+      if (mirrorParts) {
+        const mirror = expandFaces(mirrorParts.verts, group, true, mirrorParts.skin.boneIndices, mirrorParts.skin.boneWeights, mirrorParts.dual)
+        meshes.push({
+          vertices: mirror.positions, normals: mirror.normals, uvs: mirror.uvs,
+          indices: sequentialIndices(mirror.positions.length / 3),
+          boneIndices: mirror.boneIndices, boneWeights: mirror.boneWeights,
+          materialIndex,
+          dualBoneLocalPos1: mirror.dualBoneLocalPos1,
+          dualBoneLocalPos2: mirror.dualBoneLocalPos2,
+          dualBoneWeights: mirror.dualBoneWeights,
+        })
+      }
     }
   }
 

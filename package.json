@@ -9,6 +9,8 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck && node scripts/version-test.cjs && node scripts/model-parts-test.cjs",
     "dist": "electron-vite build && electron-builder --win portable",
     "dist:installer": "electron-vite build && electron-builder --win nsis"
   },

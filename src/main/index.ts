@@ -17,6 +17,16 @@ function settingsPath(): string {
   return join(app.getPath('userData'), 'settings.json')
 }
 
+/**
+ * Writes a small file whole or not at all: beside it first, then renamed over
+ * it, so a crash mid-save can't leave half of someone's map edits.
+ */
+async function writeWhole(path: string, text: string): Promise<void> {
+  const part = path + '.part'
+  await fs.writeFile(part, text, 'utf-8')
+  await fs.rename(part, path)
+}
+
 /** Which graphics card Chromium renders on; see applyGpuPreference. */
 type GpuPreference = 'high-performance' | 'low-power'
 
@@ -34,7 +44,7 @@ async function readSettings(): Promise<Settings> {
 async function writeSettings(settings: Settings): Promise<void> {
   try {
     const merged = { ...(await readSettings()), ...settings }
-    await fs.writeFile(settingsPath(), JSON.stringify(merged, null, 2), 'utf-8')
+    await writeWhole(settingsPath(), JSON.stringify(merged, null, 2))
   } catch {
     /* non-fatal */
   }
@@ -134,8 +144,19 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => mainWindow?.show())
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    // Links out are web pages only: nothing else should reach the system's handlers.
+    if (/^https:\/\//i.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+
+  // The page's process died (out of memory, a driver fault): say so, not a blank window.
+  mainWindow.webContents.on('render-process-gone', (_evt, details) => {
+    if (details.reason === 'clean-exit' || !mainWindow) return
+    void dialog.showMessageBox(mainWindow, {
+      type: 'error', title: 'FFXI Explorer', message: 'The viewer stopped unexpectedly.',
+      detail: `Reason: ${details.reason}. Your settings and map edits are saved.`,
+      buttons: ['Reload', 'Close'], defaultId: 0, cancelId: 1,
+    }).then(({ response }) => { if (response === 0) mainWindow?.webContents.reload(); else app.quit() })
   })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
@@ -224,6 +245,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('ffxi:fileExists', async (_evt, rootPath: string, relativePath: string) => {
+    if (relativePath.replace(/\\/g, '/').split('/').includes('..')) return false
     try {
       await fs.stat(join(rootPath, ...relativePath.replace(/\\/g, '/').split('/')))
       return true
@@ -279,7 +301,7 @@ app.whenReady().then(() => {
   ipcMain.handle('mapEdits:save', async (_evt, zoneId: number, text: string) => {
     const path = editsPath(zoneId)
     await fs.mkdir(join(path, '..'), { recursive: true })
-    await fs.writeFile(path, String(text), 'utf-8')
+    await writeWhole(path, String(text))
     return true
   })
   ipcMain.handle('mapEdits:import', async () => {
@@ -306,7 +328,7 @@ app.whenReady().then(() => {
   ipcMain.handle('mapLineups:save', async (_evt, text: string) => {
     const t = String(text)
     if (t.length > 2_000_000) return false
-    await fs.writeFile(lineupsPath(), t, 'utf-8')
+    await writeWhole(lineupsPath(), t)
     return true
   })
 
@@ -344,7 +366,7 @@ app.whenReady().then(() => {
     try {
       const saved = await readSettings()
       delete saved.parchmentImage
-      await fs.writeFile(settingsPath(), JSON.stringify(saved, null, 2), 'utf-8')
+      await writeWhole(settingsPath(), JSON.stringify(saved, null, 2))
     } catch { /* non-fatal */ }
   })
 

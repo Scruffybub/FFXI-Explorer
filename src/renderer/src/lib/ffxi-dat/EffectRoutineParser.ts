@@ -43,6 +43,12 @@ export type RoutineCommand =
    * runner turns it into the race file's lc../ls.. routine.
    */
   | { kind: 'ranged'; delay: number; start: boolean; subtype: number }
+  /**
+   * Show or hide one of the model's numbered parts (0x75 and 0xA3: u32 0 =
+   * show, 1 = hide; u16 part number, the 3 of wep3). Settled 2026-12-21 from
+   * the files' own names: Zeid's won4/wof4, Alexander's show/hide routines.
+   */
+  | { kind: 'part'; delay: number; show: boolean; slot: number }
   | { kind: 'end'; delay: number }
   | { kind: 'other'; delay: number; op: number }
 
@@ -90,6 +96,8 @@ export function parseEffectRoutine(view: DataView, blockStart: number, blockEnd:
       commands.push({ kind: 'stop', delay, ref: readName(view, args) })
     } else if ((op === 0x76 || op === 0x77) && argWords >= 1) {
       commands.push({ kind: 'ranged', delay, start: op === 0x76, subtype: view.getUint32(args, true) })
+    } else if ((op === 0x75 || op === 0xa3) && argWords >= 2) {
+      commands.push({ kind: 'part', delay, show: view.getUint32(args, true) === 0, slot: view.getUint16(args + 4, true) })
     } else if (op === 0x57 && argWords >= 1) {
       commands.push({ kind: 'link', delay, ref: readName(view, args) })
     } else if (op === 0x5f && argWords >= 1) {
@@ -107,4 +115,34 @@ export function parseEffectRoutine(view: DataView, blockStart: number, blockEnd:
     c += words * 4
   }
   return { dir, name, total, commands }
+}
+
+/**
+ * The model parts hidden as an NPC file's `init` routine leaves them (with
+ * the routines it calls and links): part numbers, the 4 of wep4. The game
+ * runs init as a model appears. 445 of the 2,466 NPC models hide something
+ * and 166 of those have the mesh: a Yagudo's second weapon, a chest's open
+ * lid, Zeid's drawn sword (2026-12-21).
+ */
+export function startHidden(routines: EffectRoutine[]): Set<number> {
+  const hidden = new Set<number>()
+  const seen = new Set<EffectRoutine>()
+  const run = (name: string) => {
+    for (const r of routines) {
+      if (r.name !== name || seen.has(r)) continue
+      seen.add(r)
+      for (const c of r.commands) {
+        if (c.kind === 'part') { if (c.show) hidden.delete(c.slot); else hidden.add(c.slot) }
+        else if (c.kind === 'routine' || c.kind === 'link') run(c.ref)
+      }
+    }
+  }
+  run('init')
+  return hidden
+}
+
+/** The part number of a mesh block's name (wep4: 4), or null for the body. */
+export function partSlot(name: string | undefined): number | null {
+  const m = /^wep(\d)/.exec(name ?? '')
+  return m ? Number(m[1]) : null
 }

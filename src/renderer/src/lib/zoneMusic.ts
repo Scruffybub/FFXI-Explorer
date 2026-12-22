@@ -186,7 +186,7 @@ export class ZoneMusicPlayer {
       audio.channels.length, audio.channels[0].length, audio.sampleRate,
     )
     for (let c = 0; c < audio.channels.length; c++) {
-      buffer.copyToChannel(audio.channels[c], c)
+      buffer.copyToChannel(audio.channels[c] as Float32Array<ArrayBuffer>, c)
     }
 
     const src = ctx.createBufferSource()

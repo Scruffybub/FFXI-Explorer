@@ -446,6 +446,8 @@ export interface ModelSettings {
   showGround: boolean
   /** Draw the bones over the model, following its motion. */
   showSkeleton: boolean
+  /** Also draw the parts the game starts hidden (a second weapon, an open lid). */
+  showHidden: boolean
 }
 
 export const DEFAULT_MODEL: ModelSettings = {
@@ -460,6 +462,7 @@ export const DEFAULT_MODEL: ModelSettings = {
   wireframe: false,
   showGround: false,
   showSkeleton: false,
+  showHidden: false,
 }
 
 export const DEFAULT_LIGHTING: LightingSettings = {

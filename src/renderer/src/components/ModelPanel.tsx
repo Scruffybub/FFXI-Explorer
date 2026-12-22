@@ -206,6 +206,16 @@ export default function ModelPanel({
           </label>
           <label className="control toggle">
             <input
+              type="checkbox" checked={settings.showHidden}
+              onChange={e => onChange({ showHidden: e.target.checked })}
+            />
+            <Label
+              text="Show hidden parts"
+              info="Draw the pieces the game starts hidden as well: an Orc's or Yagudo's second weapon, a chest's other lid, a drawn copy of a sheathed sword. The game swaps them in during fights and scenes. Most models have none."
+            />
+          </label>
+          <label className="control toggle">
+            <input
               type="checkbox" checked={settings.showSkeleton}
               onChange={e => onChange({ showSkeleton: e.target.checked })}
             />

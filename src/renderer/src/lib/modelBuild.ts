@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { ParsedDatFile } from './ffxi-dat'
+import { partSlot, type ParsedDatFile } from './ffxi-dat'
 import type { SkinTarget } from './skinning'
 
 /**
@@ -131,7 +131,12 @@ export function buildModel(dat: ParsedDatFile): BuiltModel {
       metalness: 0,
     })
 
-    meshes.push(new THREE.Mesh(geo, mat))
+    const mesh = new THREE.Mesh(geo, mat)
+    if (m.part) mesh.name = m.part
+    // A part the game starts hidden (the model viewer can show it: Show hidden parts).
+    const slot = partSlot(m.part)
+    if (slot !== null && dat.hidden?.has(slot)) mesh.visible = false
+    meshes.push(mesh)
 
     // Only meshes with bone assignments can be skinned. The parser hands back
     // bone-local positions for dual-bone vertices, which is what makes joints

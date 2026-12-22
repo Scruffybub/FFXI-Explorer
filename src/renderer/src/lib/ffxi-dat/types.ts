@@ -11,6 +11,8 @@ export interface ParsedMesh {
   boneIndices: Uint8Array
   boneWeights: Float32Array
   materialIndex: number
+  /** Its block's name: the model part (hh_b body, wep0 weapon..). */
+  part?: string
   /** Per-vertex bone-local positions for bone 1 (3 floats/vert). Present when mesh has MV2 vertices. */
   dualBoneLocalPos1?: Float32Array
   /** Per-vertex bone-local positions for bone 2 (3 floats/vert). Zero for MV1 vertices. */
@@ -90,6 +92,8 @@ export interface ParsedDatFile {
   textures: ParsedTexture[]
   skeleton: ParsedSkeleton | null
   animations: ParsedAnimation[]
+  /** Part numbers (wep4: 4) the model starts with hidden, by its init routine (EffectRoutineParser startHidden). */
+  hidden?: Set<number>
 }
 
 export interface ParsedZoneMesh {

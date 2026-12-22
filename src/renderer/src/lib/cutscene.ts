@@ -40,6 +40,11 @@ import { sceneEffects } from './triggeredEffects'
 const FPS = 60
 /** Scheduler-loading opcodes: the file number is base + the operand at 1. */
 const LOADERS: Record<number, number> = { 0x45: 30704, 0x62: 5012, 0x9f: 51183, 0xbb: 56685, 0xc5: 67355, 0xcd: 70435, 0xd0: 70691, 0xd5: 102449 }
+/** The file a loader opcode's number means: 0x45's later numbers are in tables of their own. */
+function loaderFile(op: number, n: number): number {
+  if (op === 0x45) n = n >= 900 ? n + 77797 : n >= 600 ? n + 39643 : n >= 300 ? n + 25937 : n
+  return LOADERS[op] + n
+}
 /** 15-byte waits and stops: the scheduler's name is at 11 (the 13-byte ones keep it at 9). */
 const WAITS_15 = new Set([0x55, 0xa0, 0xa2, 0xbc, 0xc6, 0xce, 0xd1, 0xd6])
 const STOPS_15 = new Set([0x52, 0xa1, 0xa3, 0xbd, 0xc7, 0xcf, 0xd2, 0xd7])
@@ -71,13 +76,20 @@ const HALF_SCREEN = 224
 interface CameraKey { eye: THREE.Vector3; target: THREE.Vector3; lens: number; t: number }
 interface SchedCommand {
   op: number; delay: number; duration: number; name: string; rgba: [number, number, number, number]
-  /** Op 0x05 (play a motion): its speed, and whether it keeps going (1 at +22: loops or holds until the next). */
-  speed: number; loop: boolean
+  /**
+   * Op 0x05 (play a motion): its speed, and how many times it plays (u16 at
+   * +22; 0 = over and over until the next). Read backwards (1 = loops) until
+   * 2026-12-21: of 21,400 in the scene motion files, 95% of the 0s end where
+   * they began and all but three are their action's last; 90% of the 1s don't.
+   */
+  speed: number; plays: number
+  /** The argument bytes (after the 8-byte head). */
+  raw: Uint8Array
 }
 /** A loaded file's cameras, schedulers and animations (event files and motion files alike). */
 interface Lib { cameras: Map<string, CameraKey[]>; schedulers: Map<string, SchedCommand[]>; clips: ParsedAnimation[] }
 /** One motion of an actor's action, scene seconds. */
-interface Segment { start: number; end: number; clips: ParsedAnimation[]; loop: boolean; speed: number }
+interface Segment { start: number; end: number; clips: ParsedAnimation[]; plays: number; speed: number }
 interface Running { name: string; start: number; end: number }
 
 export interface CutsceneMessage { speaker: string | null; text: string; choices?: string[] }
@@ -155,7 +167,13 @@ let current: CutsceneRun | null = null
  * whatever it couldn't read, find or follow. A run with a probe is headless:
  * it keeps its zone, hour and music to itself instead of the app's store.
  */
-export interface CutsceneProbe { note(kind: string, detail: string): void }
+export interface CutsceneProbe {
+  note(kind: string, detail: string): void
+  /** Census: every instruction as it runs (scene seconds, actor, offset, op, sub). */
+  step?(time: number, actor: number, pc: number, op: number, sub: number): void
+  /** Census: an action as it starts (scene seconds, actor, tag, its motions: clips, start-end seconds from now, loop, speed). */
+  act?(time: number, actor: number, tag: string, motions: string[]): void
+}
 const hex = (n: number) => '0x' + n.toString(16).padStart(2, '0')
 
 /** Asks the app to open the zone and play the event there. */
@@ -178,30 +196,42 @@ export function sceneCast(r: CutsceneRequest): Set<number> {
   const cast = new Set<number>()
   if (!unplaced.size) return cast
   const zoneBits = 0x1000 + r.zone.id
-  const seen = new Set<string>()
-  const todo: [EventBlock, number][] = [[r.block, r.offset], ...alongside(r).map(([b, tag]): [EventBlock, number] => [b, b.events[tag].offset])]
-  while (todo.length) {
-    const [block, offset] = todo.pop()!
-    const key = block.actor + ':' + offset
-    if (seen.has(key)) continue
-    seen.add(key)
+  for (const { block, steps } of sceneScripts(r)) {
     if (block.actor >>> 12 === zoneBits && unplaced.has(block.actor & 0xfff)) cast.add(block.actor & 0xfff)
-    for (const s of readEvent(block, offset)) {
-      const b = s.bytes
+    for (const { bytes: b } of steps) {
       for (let i = 1; i + 4 <= b.length; i++) {
         const v = (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0
         if (v >>> 12 === zoneBits && unplaced.has(v & 0xfff)) cast.add(v & 0xfff)
       }
-      if (s.op >= 0x27 && s.op <= 0x29 && b.length >= 7) {
-        let id = (b[2] | (b[3] << 8) | (b[4] << 16) | (b[5] << 24)) >>> 0
-        if (id === 0x7ffffff8) id = block.actor
-        const other = r.blocks.find(x => (isPlayer(id) ? x.actor === ZONE_ACTOR : x.actor === id))
-        const ev = other?.events[b[6]]
-        if (other && ev) todo.push([other, ev.offset])
-      }
     }
   }
   return cast
+}
+/**
+ * Every script a scene can run, once each: its own, those of the other
+ * actors with its number, and the ones they start on others in turn
+ * (0x27-0x29: the actor at 2, its event list's place at 6).
+ */
+function sceneScripts(r: CutsceneRequest): { block: EventBlock; steps: ReturnType<typeof readEvent> }[] {
+  const out: { block: EventBlock; steps: ReturnType<typeof readEvent> }[] = []
+  const seen = new Set<string>()
+  const todo: [EventBlock, number][] = [[r.block, r.offset], ...alongside(r).map(([b, tag]): [EventBlock, number] => [b, b.events[tag].offset])]
+  for (const [block, offset] of todo) {
+    const key = block.actor + ':' + offset
+    if (seen.has(key)) continue
+    seen.add(key)
+    const steps = readEvent(block, offset)
+    out.push({ block, steps })
+    for (const { op, bytes: b } of steps) {
+      if (op < 0x27 || op > 0x29 || b.length < 7) continue
+      let id = (b[2] | (b[3] << 8) | (b[4] << 16) | (b[5] << 24)) >>> 0
+      if (id === 0x7ffffff8) id = block.actor
+      const other = r.blocks.find(x => (isPlayer(id) ? x.actor === ZONE_ACTOR : x.actor === id))
+      const ev = other?.events[b[6]]
+      if (other && ev) todo.push([other, ev.offset])
+    }
+  }
+  return out
 }
 /**
  * The other blocks with an event of the scene's number, and its place in their
@@ -290,7 +320,8 @@ function readScheduler(v: DataView, start: number, end: number): SchedCommand[] 
     const motion = op === 0x05 && args + 24 <= end
     out.push({
       op, delay: v.getUint16(c + 4, true), duration: v.getUint16(c + 6, true), name, rgba,
-      speed: motion ? v.getFloat32(args + 8, true) || 1 : 1, loop: motion && v.getUint16(args + 22, true) === 1,
+      speed: motion ? v.getFloat32(args + 8, true) || 1 : 1, plays: motion ? v.getUint8(args + 22) & 0x7f : 1,
+      raw: new Uint8Array(v.buffer, v.byteOffset + args, Math.max(0, Math.min(end, c + words * 4) - args)),
     })
     if (op === 0) break
     c += words * 4
@@ -336,6 +367,8 @@ export interface ActorPose {
   door?: string
   /** A player race (1-8) for an NPC dressed as one, or you: emotes come from the race's files. */
   race?: number
+  /** Its numbered parts (weapons) as the scene's actions switch them: scene seconds, part, on or off. */
+  parts?: { at: number; slot: number; show: boolean }[]
   /** The action it plays (tlk0, thk1..): its motions in turn. */
   action?: { name: string; segments: Segment[] }
   /** Where a walk (0x1F, 0x31, 0x5A) is headed, at speed units a second. */
@@ -361,32 +394,74 @@ export function cutsceneNpcPose(index: number): ActorPose | null {
 }
 /**
  * The motion an actor plays now, and how far in (seconds): its action's
- * motion while that runs; after, its last motion if that one keeps going
- * (looping, or held on its last frame), else null for its idle.
+ * motions in turn, each repeating as often as the action says (0 = until
+ * something else plays). One that has played out holds its last frame (a
+ * kneel, a fall), unless it ends as the actor stands, when it is back to
+ * `idle`: null. The Shadow Lord wakes (wu10), holds, then rises (wu20) from
+ * exactly there; a thinker's thk2 lowers the hand and he stands.
  */
-export function cutsceneMotion(pose: ActorPose): { clips: ParsedAnimation[]; time: number } | null {
+export function cutsceneMotion(pose: ActorPose, idle: ParsedAnimation[]): { clips: ParsedAnimation[]; time: number } | null {
   const a = pose.action, now = current?.time ?? 0
   if (!a?.segments.length) return null
   let seg = a.segments[0]
   for (const s of a.segments) if (s.start <= now) seg = s
-  if (now >= seg.end && !seg.loop && seg === a.segments[a.segments.length - 1]) return null
   let time = (now - seg.start) * seg.speed
-  // Held, not looped: the last frame once it has played through.
-  if (!seg.loop || now < seg.end) {
+  if (seg.plays) {
     const length = Math.max(...seg.clips.map(c => (c.frameCount - 1) / (30 * (c.speed || 1))))
-    if (!seg.loop && time > length) time = Math.max(0, length - 1e-3)
+    if (time >= length * seg.plays) {
+      if (seg === a.segments[a.segments.length - 1] && endsStanding(seg.clips, idle)) return null
+      time = Math.max(0, length - 1e-3)
+    }
   }
   return { clips: seg.clips, time }
 }
+/**
+ * True if `clips` end near `idle`'s first pose: no bone they share turned
+ * more than about 36 degrees from it. Of the player races' 355 play-once
+ * endings, the ones that come back to standing (thk2, tlk1, sit1) fall under
+ * it and the bows, kneels and falls (gek0, uku2, tri0) over it.
+ */
+const standing = new WeakMap<ParsedAnimation[], boolean>()
+const STANDING = 0.05
+function endsStanding(clips: ParsedAnimation[], idle: ParsedAnimation[]): boolean {
+  let known = standing.get(clips)
+  if (known !== undefined) return known
+  const rest = new Map<number, ArrayLike<number>>()
+  for (const c of idle) for (const b of c.bones) if (b.rotationKeyframes && b.rotationKeyframes.length >= 4) rest.set(b.boneIndex, b.rotationKeyframes)
+  known = true
+  for (const c of clips) for (const b of c.bones) {
+    const q = b.rotationKeyframes, r = rest.get(b.boneIndex), z = (c.frameCount - 1) * 4
+    if (!q || !r || q.length < z + 4) continue
+    if (1 - Math.abs(q[z] * r[0] + q[z + 1] * r[1] + q[z + 2] * r[2] + q[z + 3] * r[3]) > STANDING) known = false
+  }
+  // Its idle may still be loading: don't keep an answer made without one.
+  if (rest.size) standing.set(clips, known)
+  return known
+}
+
+/** A scheduler command that shows or hides a numbered part (0x75, 0xA3: 0 = show, 1 = hide; the part), else null. */
+function partSwitch(c: SchedCommand): { slot: number; show: boolean } | null {
+  if ((c.op !== 0x75 && c.op !== 0xa3) || c.raw.length < 6) return null
+  return { show: c.raw[0] === 0, slot: c.raw[4] | (c.raw[5] << 8) }
+}
+
+/** Whether NPC `index`'s numbered part shows now: the scene's last switch of it, else `shown` as its model starts. */
+export function cutscenePartShown(index: number, pose: ActorPose, slot: number, shown: boolean): boolean {
+  const now = current?.time ?? 0
+  let last: { at: number; show: boolean } | null = null
+  for (const p of pose.parts ?? []) if (p.slot === slot && p.at <= now && (!last || p.at >= last.at)) last = p
+  return last ? last.show : shown && !current?.partsLater.has(index + ':' + slot)
+}
+
 /** How long `pose` has been speaking its line (its jaw's clock), or null when it isn't. */
 export function cutsceneTalkTime(pose: ActorPose): number | null {
   return current?.talkTime(pose) ?? null
 }
 
 /** Your character's motion now (cutsceneMotion), or null. */
-export function cutscenePlayerMotion(): { clips: ParsedAnimation[]; time: number } | null {
+export function cutscenePlayerMotion(idle: ParsedAnimation[]): { clips: ParsedAnimation[]; time: number } | null {
   const p = current?.poses.get(PLAYER)
-  return p ? cutsceneMotion(p) : null
+  return p ? cutsceneMotion(p, idle) : null
 }
 
 /** Your character's pose in the scene, once the script has placed you. */
@@ -563,6 +638,7 @@ export class CutsceneRun {
       this.threads.push(th)
     }
     for (const th of this.threads) th.waiting = 'load'
+    void this.track(this.foresee())
     void this.loadZoneFile(r.zone.id).then(() => { for (const th of this.threads) if (th.waiting === 'load') th.waiting = null })
     if (r.block.actor !== ZONE_ACTOR) {
       const st = npcStations(r.zone.id).find(s => s[0] === (r.block.actor & 0xfff))
@@ -571,6 +647,41 @@ export class CutsceneRun {
         this.standYou()
       }
     }
+  }
+
+  /**
+   * Parts the scene's actions show with no hide before: hidden from the
+   * start, or showing them would do nothing. The Shadow Lord's smas ("summon
+   * sword", loaded by 0x62) shows part 0 at line 18 of 20 and nothing earlier
+   * mentions it, while his idle holds the sword (Throne Room 279/6).
+   */
+  readonly partsLater = new Set<string>()
+  private async foresee(): Promise<void> {
+    const first = new Map<string, boolean>()
+    const wanted: { actor: number; file: number; tag: string }[] = []
+    for (const { block, steps } of sceneScripts(this.r)) {
+      for (const s of steps) {
+        const b = s.bytes
+        if ((!(s.op in LOADERS) && s.op !== 0x5b) || b.length < 15) continue
+        const x = b[1] | (b[2] << 8)
+        if (!(x & 0x8000)) continue
+        const n = block.refs[x & 0x7fff] | 0
+        let actor = (b[3] | (b[4] << 8) | (b[5] << 16) | (b[6] << 24)) >>> 0
+        if (actor === 0x7ffffff8) actor = block.actor
+        const tag = String.fromCharCode(b[11], b[12], b[13], b[14]).replace(/\0.*$/, '')
+        for (const file of s.op === 0x5b ? motionFileIds(s.op, n) : [loaderFile(s.op, n)]) wanted.push({ actor, file, tag })
+      }
+    }
+    const libs = await Promise.all(wanted.map(w => loadEventFile(this.r.root, w.file).catch(() => null)))
+    wanted.forEach((w, i) => {
+      for (const c of libs[i]?.schedulers.get(w.tag) ?? []) {
+        const part = partSwitch(c)
+        const key = w.actor + ':' + part?.slot
+        if (!part || first.has(key)) continue
+        first.set(key, part.show)
+        if (part.show) this.partsLater.add((w.actor & 0xfff) + ':' + part.slot)
+      }
+    })
   }
 
   /** Reads zone `id`'s own file for its schedulers (once a zone; the scene waits for it). `keep`: the zone before's stay too. */
@@ -884,14 +995,17 @@ export class CutsceneRun {
     const segments: Segment[] = []
     let t = this.now
     for (const c of lib.schedulers.get(tag)!) {
+      const part = partSwitch(c)
+      if (part) (p.parts ??= []).push({ at: t, ...part })
       if (c.op === 0x05) {
         const stem = c.name.slice(0, 3)
         const clips = (lib.clips.some(a => a.name.startsWith(stem)) ? lib : libs.find(l => l.clips.some(a => a.name.startsWith(stem))))?.clips.filter(a => a.name.startsWith(stem)) ?? []
-        if (clips.length) segments.push({ start: t, end: t + c.duration / FPS, clips, loop: c.loop, speed: c.speed })
+        if (clips.length) segments.push({ start: t, end: t + c.duration / FPS, clips, plays: c.plays, speed: c.speed })
       }
       t += c.delay / FPS
     }
     if (segments.length) p.action = { name: tag, segments }
+    this.probe?.act?.(this.now, actor, tag, [lib.schedulers.get(tag)!.map(c => c.op.toString(16) + ":" + c.name + "@" + c.delay + ([0x05, 0x02, 0x01, 0x00].includes(c.op) ? "" : "[" + [...c.raw].map(x => x.toString(16).padStart(2, "0")).join(" ") + "]")).join(" "), ...segments.map(s => `${s.clips.map(c => c.name + "(" + ((c.frameCount - 1) / (30 * (c.speed || 1))).toFixed(2) + "s)").join("+")} ${(s.start - this.now).toFixed(2)}-${(s.end - this.now).toFixed(2)}${s.plays ? ` plays ${s.plays}` : " loops"} x${s.speed}`)])
     this.running = this.running.filter(x => x.name !== tag)
     this.running.push({ name: tag, start: this.now, end: t })
     return true
@@ -952,7 +1066,7 @@ export class CutsceneRun {
       if (name && name !== 'xxxx') this.probe?.note(kind, name)
       return
     }
-    if (actor !== undefined && lib && cmds.some(c => c.op === 0x05)) this.act(actor, name, [lib])
+    if (actor !== undefined && lib && cmds.some(c => c.op === 0x05 || partSwitch(c))) this.act(actor, name, [lib])
     let t = this.now
     for (const c of cmds) {
       if (c.op === 0x04) {
@@ -1084,6 +1198,7 @@ export class CutsceneRun {
     const code = th.block.code
     const op = code[th.pc], sub = code[th.pc + 1]
     th.last = th.pc
+    this.probe?.step?.(this.now, th.actor, th.pc, op, sub)
     const size = opSize(code, th.pc)
     const goTo = (target: number) => {
       if (target <= th.pc && ++th.loops > LOOP_LIMIT) {
@@ -1284,9 +1399,7 @@ export class CutsceneRun {
       default:
         if (op in LOADERS) {
           const tag = this.tag(th, 11)
-          let n = this.val(th, 1)
-          if (op === 0x45) n = n >= 900 ? n + 77797 : n >= 600 ? n + 39643 : n >= 300 ? n + 25937 : n
-          const id = LOADERS[op] + n
+          const id = loaderFile(op, this.val(th, 1))
           // Its actor before moving on: read after, it came from the next instruction's bytes.
           const actor = this.who(th, 3)
           th.pc += size

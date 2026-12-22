@@ -4425,6 +4425,79 @@ rather than solved.
         up with the zone; showing page 2". Following you from floor to floor
         needs a fit per floor page: a later stage, with click to jump (4b)
         and print sizes (5).
+    - **Shadow Lord scene, and what it uncovered, 2026-12-17..21 (uncommitted).**
+      Ryan played Throne Room, NPC 279, event 6 (5-2, Zeid and the Shadow
+      Lord) and saw "animation looping, texture issues, weapon models present
+      that shouldn't exist". The first pass (12-17) guessed at two of the
+      three from how things looked; the audit on 12-21 replaced both guesses
+      with what the files say. All three faults were app-wide.
+      - **A texture per triangle list (MeshParser).** A mesh block can
+        change texture between its lists (0x8000); every face of the block
+        took the block's last texture. Faces now keep the texture named
+        before them and the block comes back as one mesh per texture.
+        Measured over all 2,466 NPC models, old parser against new: **570
+        models (171 families) had faces on the wrong sheet, half of them
+        45% or more of the model** (Goobbue, Colibri, Khimaira, Leviathan,
+        Mamool Ja, Cavernous Maw..); no face lost. About 1 in 200 armour
+        pieces (body and leg slots) too. Eight models photographed both ways.
+        Bastok Markets with NPCs on: 61 fps before, 63 after.
+      - **How often a motion plays (cutscene.ts, op 0x05 u8 at +22).** It is
+        a count, 0 = over and over; it had been read backwards since stage
+        3b (1 = loops). Over 21,400 uses in the scene motion files: 0 ends
+        where it began in 95% and is the action's last motion in all but
+        three; 1 does in 10%; 2, 3, 16, 23 all do. So thk1 = raise the hand
+        (1), think (0); thk2 = lower it (1). Before, stances fell back to
+        idle after one round and one-off moves restarted.
+        A played-out last motion holds its last frame (wu10 ends exactly
+        where wu20 begins), unless it ends near the idle (no shared bone
+        more than ~36 degrees off, `STANDING`): then idle. That threshold
+        is a judgement, not data. No blending between motions yet (0x05's
+        u32 blend, 20/30 frames, is still unread): changes of motion snap.
+      - **Numbered parts (0x75, 0xA3).** u32 0 = show, 1 = hide; u16 part
+        number, the 4 of wep4. Settled by the files' own names (Zeid's
+        won4/wof4, Alexander's show/hide). A model's `init` routine leaves
+        some hidden: `startHidden` (EffectRoutineParser) ->
+        `ParsedDatFile.hidden`; 445 models hide something, 166 have the
+        mesh (Ulmia's harp lay at her feet; chest lids, Omega, Aerns, Orc and
+        Yagudo second weapons). Applied in the model viewer (Display ->
+        Show hidden parts brings them back), NPCs, monsters, glTF export and
+        scenes. In a scene, actions switch them; a part whose first switch is
+        "show" was hidden from the start (`CutsceneRun.foresee`, over
+        `sceneScripts`: his smas is in an event that actor 259 is started
+        on). Replayed: no sword until line 17, Zeid's back sword throughout.
+        **Not yet:** the effect browser ignores the switches (the `long` and
+        `ssso` routines show a bow or instrument for a shot or song), and
+        ini1-ini3 (a monster's other states, by the server) are unused.
+      - **Corrections to what was written here on 12-17:** the piece behind
+        Zeid is his tail, not a tabard flap; the crescent at the Shadow
+        Lord's waist was his sword; Bastok's NPCs had not been compared.
+      - Census tools: `__traceEvent(root, zone, actor, event)` runs an event
+        headless and returns every instruction, action and wait;
+        `__lookPath`, `__parseLook`; `?splitparts=1` keeps each NPC part a
+        mesh named for it.
+      - Still open here: 0x28 in Zeid's kam1. Event op 0x73 casts magic on
+        an actor (XiEvents), not shown yet, 334 scenes; 0x76 only waits.
+    - **Health check, 2026-12-21 (uncommitted).** Ryan asked for a full look.
+      - **Fixed:** `npm test` (typecheck, version cases,
+        `scripts/model-parts-test.cjs` over every NPC model) and
+        `npm run typecheck`, clean for the first time (two old errors had been
+        filtered out of every check). Crash screen (`CrashScreen`): an error
+        while drawing, or a lost WebGL picture, left a blank window; now a
+        message, Reload and Copy details; the main process does the same for
+        a dead renderer. Settings, map edits and line-ups are written beside
+        and renamed over, so a crash mid-save can't cut one short. Links open
+        only https; `fileExists` refuses "..".
+      - **Scene sweep rerun:** 293 zones, 207,944 events; 4,972 of 5,249
+        quest and mission scenes raise nothing (ignored ops aside).
+      - **Known, not done:** Electron 33 (45 is current) is the one shipped
+        part with known security faults; the other audit warnings are build
+        tools. ZoneViewer.tsx is 5,100 lines. The renderer bundle is 22 MB,
+        mostly the resources JSON.
+      - **Testing with the window covered:** Chromium stops drawing (rAF
+        stalls, visibilityState hidden). Launch with
+        `--disable-features=CalculateNativeWinOcclusion
+        --disable-backgrounding-occluded-windows
+        --disable-renderer-backgrounding`.
   - **Kept for the future, not now:** diorama, HQ still renders, reflections,
     light shafts, lit fog, softer shadows, saved point lights. Foret de
     Hennetiel water and the bloom white screen stay paused.
@@ -5353,9 +5426,8 @@ rather than solved.
         file); its op 0x05 commands play motions `abc?` = every clip named
         abc + a body-part digit in that file, each starting and holding for
         its delay (frames). 0x05 args: name, 0, f32 1.0 (speed), f32 1.0,
-        u32 blend (20/30), u16, u16 at +22: 1 = keeps going (loops), 0 =
-        plays once; after an action's last 0-motion the actor goes back to
-        idle. Verified: Gwill's thk1 = thk0 (hand to chin) then th10 (ease
+        u32 blend (20/30), u16, u8 at +22: times it plays, 0 = over and
+        over (read backwards here until 2026-12-21, see that entry). Verified: Gwill's thk1 = thk0 (hand to chin) then th10 (ease
         back) over ~3 s, as scheduled. `cutsceneMotion(pose)` gives clips +
         time; NpcStations and the avatar (`override`) play them.
       - **Motion files:** 0x5B n -> n < 512: +32104, < 1024: +49135,

@@ -1,3 +1,4 @@
+import { parseEffectRoutine, startHidden, type EffectRoutine } from './EffectRoutineParser'
 import { DatReader } from './DatReader'
 import { parseTextureBlock } from './TextureParser'
 import { parseVertexBlock } from './MeshParser'
@@ -18,6 +19,7 @@ import type { ParsedDatFile, ParsedMesh, ParsedTexture, ParsedSkeleton, ParsedAn
  * with their clips attached.
  */
 
+const BLOCK_ROUTINE = 0x07
 const BLOCK_IMG = 0x20
 const BLOCK_BONE = 0x29
 const BLOCK_VERTEX = 0x2A
@@ -37,6 +39,8 @@ const BLOCK_PADDING = 8
 const BLOCK_LIMIT = 20000
 
 interface DatBlock {
+  /** The block's four-character name (a mesh's part: hh_b, wep0..). */
+  name: string
   type: number
   dataOffset: number
   dataLength: number
@@ -48,13 +52,14 @@ function parseBlockChain(reader: DatReader): DatBlock[] {
 
   while (offset < reader.length - DATHEAD_SIZE) {
     reader.seek(offset)
-    reader.skip(4) // block name
+    const name = String.fromCharCode(reader.readUint8(), reader.readUint8(), reader.readUint8(), reader.readUint8()).replace(/[\0 ].*$/, '')
     const packed = reader.readUint32()
     const type = packed & 0x7F
     const nextUnits = (packed >> 7) & 0x7FFFF
     const blockSize = nextUnits * 16
 
     blocks.push({
+      name,
       type,
       dataOffset: offset + DATHEAD_SIZE,
       dataLength: Math.max(0, blockSize - DATHEAD_SIZE),
@@ -125,7 +130,7 @@ export function parseDatFile(
             block.dataLength - BLOCK_PADDING,
             textureMap,
             matrices,
-          ),
+          ).map(m => ({ ...m, part: block.name })),
         )
       } catch { /* skip */ }
     }
@@ -137,7 +142,19 @@ export function parseDatFile(
     try { animations = parseAnimationDat(buffer) } catch { /* keep the model */ }
   }
 
-  return { meshes, textures, skeleton: embeddedSkeleton, animations }
+  // Parts it starts with hidden (a sheathed blade's drawn twin, an open lid).
+  let hidden: Set<number> | undefined
+  if (blocks.some(b => b.type === BLOCK_ROUTINE)) {
+    try {
+      const view = new DataView(buffer)
+      const set = startHidden(blocks.filter(b => b.type === BLOCK_ROUTINE)
+        .map(b => parseEffectRoutine(view, b.dataOffset - DATHEAD_SIZE, b.dataOffset + b.dataLength, '', b.name))
+        .filter((r): r is EffectRoutine => !!r))
+      if (set.size) hidden = set
+    } catch { /* keep the model */ }
+  }
+
+  return { meshes, textures, skeleton: embeddedSkeleton, animations, ...(hidden && { hidden }) }
 }
 
 /** True if this DAT carries animation blocks, even though we cannot decode them yet. */
