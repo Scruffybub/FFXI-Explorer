@@ -26,6 +26,7 @@ const load = (file, name) => {
 }
 const dat = load('ffxi-dat/index.ts', 'dat')
 const skin = load('skinning.ts', 'skin')
+const clock = load('routineClock.ts', 'clock')
 fs.rmSync(tmp, { recursive: true })
 
 const read = p => { const b = fs.readFileSync(path.join(root, p)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length) }
@@ -83,5 +84,23 @@ check(bad === 0, `${bad} meshes with an index or texture out of range`)
   const fitted = t => skin.poseSkeleton(m.skeleton, [], inv, 0, undefined, undefined, [{ animations: to, time: t, fit: len * 2 }]).worldMats
   check(gap(fitted(len), at(to, len / 2)) < 1e-6, 'a motion given twice its time is halfway at its own length')
   check(gap(fitted(len * 2), at(to, len - 1e-6)) < 1e-3, 'and ends on its last frame')
+}
+
+// Effect routines: a command runs, then its wait; a blocking call holds its caller to the end of what it called.
+{
+  const routine = (...commands) => ({ dir: '', name: '', total: 0, commands: [...commands, { kind: 'end', delay: 0 }] })
+  const go = blocking => {
+    const release = routine({ kind: 'motion', ref: 'mw1?', delay: 60 }, { kind: 'motion', ref: 'mw2?', delay: 120 })
+    const main = routine({ kind: 'routine', ref: 'shwh', delay: 2, blocking }, { kind: 'sound', ref: 'hit', delay: 0 })
+    const seqs = [{ routine: main, index: 0, cursor: 0 }], ran = {}
+    for (let now = 0; now < 400; now += 7) for (let k = 0; k < seqs.length; k++) clock.stepRoutine(seqs[k], now, (cmd, at) => {
+      ran[cmd.ref] = at
+      if (cmd.kind === 'routine') { const called = { routine: release, index: 0, cursor: at }; seqs.push(called); return called }
+    })
+    return ran
+  }
+  const held = go(true), free = go(false)
+  check(held['mw1?'] === 0 && held['mw2?'] === 60, 'an effect command runs before its wait, not after it')
+  check(held.hit === 182 && free.hit === 2, 'a blocking call holds its caller until the called routine ends')
 }
 process.exit(failed ? 1 : 0)

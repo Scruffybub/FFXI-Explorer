@@ -11,6 +11,7 @@ import { HAZE_LAYER, HAZE_FRAGMENT, HAZE_PARS, hazeUniforms } from '../lib/HazeP
 import { spreadOffset } from './SkyLayers'
 import { childEvents, pruneChildEvents } from '../lib/weatherEvents'
 import { curveStart, rotationOrder } from '../lib/ximRules'
+import { stepRoutine, stopRoutine, type RoutineClock } from '../lib/routineClock'
 import { sceneEffects, setTriggerGroups, triggerCommands, triggerLabel, triggerStore } from '../lib/triggeredEffects'
 
 /**
@@ -628,7 +629,7 @@ export function TriggeredEffects({ zone, range }: { zone: ParsedZone; range: num
   }, [groups])
   const running = useSyncExternalStore(triggerStore.subscribe, () => triggerStore.get().running)
   // A cutscene's zone effects (sceneEffects), run as the spell browser runs a
-  // routine: each command `delay` frames after the one before; a generator
+  // routine: by lib/routineClock; a generator
   // posts an emission every `every` frames for its duration (one for 0),
   // where the zone places it (posted at the origin: its own position is
   // added); a call joins in. Names are looked for in the routine's folder first.
@@ -643,7 +644,7 @@ export function TriggeredEffects({ zone, range }: { zone: ParsedZone; range: num
       /** Every routine of the name: a scene's (Garlaige's kill stops two folders' effects). */
       routines: (name: string) => routines.get(name) ?? [],
       spawn: (name: string, dir: string) => pick(spawns.get(name), dir),
-      seqs: [] as { routine: EffectRoutine; name: string; index: number; cursor: number }[],
+      seqs: [] as (RoutineClock & { name: string })[],
       emits: [] as { spawn: GeneratorSpawn; name: string; next: number; until: number }[],
       posted: new Set<string>(),
       /** Census: the names started, and whether the zone had them. */
@@ -671,24 +672,24 @@ export function TriggeredEffects({ zone, range }: { zone: ParsedZone; range: num
       for (const r of fx.routines(name)) fx.seqs.push({ routine: r, name, index: 0, cursor: now })
     }
     for (let k = 0; k < fx.seqs.length; k++) {
-      const seq = fx.seqs[k], cmds = seq.routine.commands
-      while (seq.index < cmds.length) {
-        const cmd = cmds[seq.index]
-        if (seq.cursor + cmd.delay > now) break
-        seq.cursor += cmd.delay
-        seq.index++
-        if (cmd.kind === 'end') seq.index = cmds.length
-        else if (cmd.kind === 'generator') {
+      const seq = fx.seqs[k]
+      stepRoutine(seq, now, (cmd, at) => {
+        if (cmd.kind === 'generator') {
           const sp = fx.spawn(cmd.ref, seq.routine.dir)
-          if (sp) fx.emits.push({ spawn: sp, name: seq.name, next: seq.cursor, until: seq.cursor + cmd.duration })
+          if (sp) fx.emits.push({ spawn: sp, name: seq.name, next: at, until: at + cmd.duration })
         } else if (cmd.kind === 'routine' || cmd.kind === 'link') {
           const r = fx.routine(cmd.ref, seq.routine.dir)
-          if (r && fx.seqs.length < 64) fx.seqs.push({ routine: r, name: seq.name, index: 0, cursor: seq.cursor })
+          if (r && fx.seqs.length < 64) {
+            const called = { routine: r, name: seq.name, index: 0, cursor: at }
+            fx.seqs.push(called)
+            return called
+          }
         } else if (cmd.kind === 'stop') fx.emits = fx.emits.filter(e => e.name !== seq.name || e.spawn.generator !== cmd.ref)
-        else if (cmd.kind === 'stopRoutine') for (const s of fx.seqs) if (s.name === seq.name && s.routine.name === cmd.ref && s !== seq) s.index = s.routine.commands.length
-      }
+        else if (cmd.kind === 'stopRoutine') for (const s of fx.seqs) if (s.name === seq.name && s.routine.name === cmd.ref && s !== seq) stopRoutine(s, at)
+        return null
+      })
     }
-    fx.seqs = fx.seqs.filter(s => s.index < s.routine.commands.length)
+    fx.seqs = fx.seqs.filter(s => s.hold || s.index < s.routine.commands.length)
     for (const e of fx.emits) {
       while (e.next <= now && e.next <= e.until) {
         childEvents.push({ name: e.spawn.generator, dir: e.spawn.dir, frame: e.next, at: new THREE.Vector3() })

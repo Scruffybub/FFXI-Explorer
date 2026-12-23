@@ -9,6 +9,7 @@ import animationPaths from '../../../../resources/animation-paths.json'
 import { DEFAULT_BLEND, type PoseOverlay } from './skinning'
 import { sceneName } from './sceneNames'
 import { sceneEffects } from './triggeredEffects'
+import { SCENE_PLAYER, sceneSpellFile, sceneSpells, type MotionCommand } from './sceneSpells'
 
 /**
  * Cutscenes -> Events -> Play in zone: runs an event script in its zone.
@@ -209,6 +210,7 @@ const hex = (n: number) => '0x' + n.toString(16).padStart(2, '0')
 /** Asks the app to open the zone and play the event there. */
 export function requestCutscene(r: CutsceneRequest): void {
   current = null
+  sceneSpells.clear()
   sceneEffects.clear = true
   set({ request: r, view: null, sceneZone: r.zone.id, sceneHour: null, sceneMusic: null, sceneVolume: 1, cast: sceneCast(r), openDoors: NO_DOORS })
 }
@@ -288,6 +290,7 @@ export function cutsceneRun(): CutsceneRun | null {
 }
 export function stopCutscene(): void {
   current = null
+  sceneSpells.clear()
   sceneEffects.clear = true
   set({ request: null, view: null, handover: state.handover + 1, sceneZone: null, sceneHour: null, sceneMusic: null, sceneVolume: 1, openDoors: NO_DOORS })
 }
@@ -399,7 +402,7 @@ export interface ActorPose {
   /** A player race (1-8) for an NPC dressed as one, or you: emotes come from the race's files. */
   race?: number
   /** Its numbered parts (weapons) as the scene's actions switch them: scene seconds, part, on or off. */
-  parts?: { at: number; slot: number; show: boolean }[]
+  parts?: { at: number; slot: number; show: boolean; spell?: number }[]
   /** The action it plays (tlk0, thk1..): its motions in turn, after those of earlier ones still driving a body part. */
   action?: { name: string; segments: Segment[] }
   /** Where a walk (0x1F, 0x31, 0x5A) is headed, at speed units a second. */
@@ -418,6 +421,12 @@ export type SightRay = (from: THREE.Vector3, dir: THREE.Vector3, distance: numbe
 
 /** Speed when the script sets none (0x32 sets it: operand x 0.1 units a second). */
 const WALK_SPEED = 4
+
+/** What a scene's spells ask of its actors (SceneSpells): an NPC by its id's low 12 bits, you by SCENE_PLAYER. */
+export function cutsceneCastPlay(actor: number, clips: ParsedAnimation[], cmd: MotionCommand): void { current?.castPlay(actor, clips, cmd) }
+export function cutsceneCastPart(actor: number, slot: number, show: boolean, spell: number): void { current?.castPart(actor, slot, show, spell) }
+export function cutsceneCastOver(spell: number): void { current?.castOver(spell) }
+export function cutsceneActorAt(actor: number): ActorPose | null { return current?.castPose(actor) ?? null }
 
 /** An NPC's pose while a scene moves it, by the id's low 12 bits (its post's index); NpcStations follows it. */
 export function cutsceneNpcPose(index: number): ActorPose | null {
@@ -1064,18 +1073,62 @@ export class CutsceneRun {
       }
       t += c.delay / FPS
     }
-    if (segments.length) {
-      // What drives each body part now goes on until this action takes it over.
-      const going = [...latestByPart(p.action?.segments ?? [], this.now).values()].map(x => x.segment)
-      const all = [...new Set(going)].sort((a, b) => a.start - b.start || a.id - b.id).concat(segments)
-      // One already its action's last stays so (it may be back to standing); one whose follow-up this action cut off becomes so.
-      all.forEach((s, i) => { s.last ||= !all.slice(i + 1).some(n => n.clips.some(c => s.clips.some(d => partOf(c) === partOf(d)))) })
-      p.action = { name: tag, segments: all }
-    }
+    this.take(p, tag, segments)
     this.probe?.act?.(this.now, actor, tag, [lib.schedulers.get(tag)!.map(c => c.op.toString(16) + ":" + c.name + "@" + c.delay + ([0x05, 0x02, 0x01, 0x00].includes(c.op) ? "" : "[" + [...c.raw].map(x => x.toString(16).padStart(2, "0")).join(" ") + "]")).join(" "), ...segments.map(s => `${s.clips.map(c => c.name + "(" + naturalLength([c]).toFixed(2) + "s)").join("+")} ${(s.start - this.now).toFixed(2)}-${(s.start + s.seconds - this.now).toFixed(2)}${s.plays ? ` plays ${s.plays}` : " loops"} blend ${s.blendIn}/${s.blendOut}`)])
     this.running = this.running.filter(x => x.name !== tag)
     this.running.push({ name: tag, start: this.now, end: t })
     return true
+  }
+
+  /** Gives an actor its next motions, `segments`. */
+  private take(p: ActorPose, name: string, segments: Segment[]) {
+    if (!segments.length) return
+    // What drives each body part now goes on until this action takes it over.
+    const going = [...latestByPart(p.action?.segments ?? [], this.now).values()].map(x => x.segment)
+    const all = [...new Set(going)].sort((a, b) => a.start - b.start || a.id - b.id).concat(segments)
+    // One already its action's last stays so (it may be back to standing); one whose follow-up this action cut off becomes so.
+    all.forEach((s, i) => { s.last ||= !all.slice(i + 1).some(n => n.clips.some(c => s.clips.some(d => partOf(c) === partOf(d)))) })
+    p.action = { name, segments: all }
+  }
+
+  /** A spell's motion for an actor (SceneSpells), and a numbered part it switches. */
+  castPlay(actor: number, clips: ParsedAnimation[], c: MotionCommand) {
+    const p = this.castPose(actor)
+    if (p && clips.length) this.take(p, c.ref, [{ id: ++segmentId, start: this.now, seconds: c.duration / FPS || naturalLength(clips) || 1 / FPS, clips, plays: c.plays, blendIn: c.blendIn, blendOut: c.blendOut, last: false }])
+  }
+  castPart(actor: number, slot: number, show: boolean, spell: number) {
+    const p = this.castPose(actor)
+    if (p) (p.parts ??= []).push({ at: this.now, slot, show, spell })
+  }
+  /**
+   * A spell's script has ended: the parts it switched are as they were.
+   * Casting puts weapons away (hwmg) and no file brings them out again.
+   */
+  castOver(spell: number) {
+    for (const p of this.poses.values()) if (p.parts?.some(x => x.spell === spell)) p.parts = p.parts.filter(x => x.spell !== spell)
+  }
+  castPose(actor: number): ActorPose | undefined {
+    if (actor === SCENE_PLAYER) return this.poses.get(PLAYER)
+    for (const [id, p] of this.poses) if (id !== PLAYER && (id & 0xfff) === actor) return p
+    return undefined
+  }
+
+  /**
+   * A spell or move (0x73, 0xC4) from one actor to another. The script does
+   * not wait for it. As in the game, nothing when either isn't there.
+   */
+  private cast(th: Thread, op: number, sub: number) {
+    const k = op === 0xc4 ? 1 : 0
+    const id = sceneSpellFile(op, sub, this.val(th, 1 + k)), from = this.who(th, 3 + k), to = this.who(th, 7 + k)
+    if (id === null) { this.probe?.note('ignored op', hex(op) + ' ' + sub); return }
+    const [a, b] = [this.pose(from), this.pose(to)]
+    if (!a || !b || a.hidden || b.hidden) return
+    const key = (x: number) => (x === PLAYER ? SCENE_PLAYER : x & 0xfff)
+    void this.track(fileIdPath(this.r.root, id)).then(path => {
+      if (!path) this.probe?.note('missing effect', String(id))
+      else if (this.probe) this.probe.act?.(this.now, from, 'cast', [path, 'on ' + (to & 0xfff)])
+      else if (current === this) sceneSpells.start(path, key(from), key(to))
+    })
   }
 
   /**
@@ -1410,6 +1463,7 @@ export class CutsceneRun {
         this.fadeOuts = []
         this.talking = null
         if (!this.probe && op === 0x34) sceneEffects.clear = true
+        if (!this.probe) sceneSpells.clear()
         this.out({ openDoors: NO_DOORS })
         this.keepZone = op === 0x35
         this.out({ sceneZone: zone })
@@ -1461,6 +1515,7 @@ export class CutsceneRun {
         void this.loadMotions(th, actor, op, n).then(() => { if (tag && tag !== 'xxxx' && !this.act(actor, tag)) this.probe?.note('missing action', tag) })
         return 'yield'
       }
+      case 0x73: case 0xc4: this.cast(th, op, sub); break
       case 0x50: case 0x51: this.stopScheduler(this.tag(th, 9), this.who(th, 1)); break
       case 0x53: case 0x54: return this.waitScheduler(th, this.tag(th, 9), size)
       default:

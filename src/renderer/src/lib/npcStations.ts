@@ -94,6 +94,8 @@ export interface NpcModel {
    * NPC's own, from its feet (NpcStations places them).
    */
   effects: ParsedZone | null
+  /** The file with its own routines and motions: the model's, or its race's. */
+  file: string | null
 }
 
 /** Equipment slot ids (characterModel SLOTS) in the look's order. */
@@ -114,7 +116,7 @@ async function loadLook(root: string, look: number | number[]): Promise<NpcModel
       if (spawns.length) effects = { ...zone, spawns }
     } catch { /* a model without effects */ }
     const walk = model.animations.filter(c => c.name.startsWith('wlk'))
-    return { model, idle: clipsForMotion(model.animations, null), walk, mouth: model.animations.filter(c => c.name.startsWith('mou')), blink: model.animations.filter(c => c.name.startsWith('eye')), effects }
+    return { model, idle: clipsForMotion(model.animations, null), walk, mouth: model.animations.filter(c => c.name.startsWith('mou')), blink: model.animations.filter(c => c.name.startsWith('eye')), effects, file: path }
   }
   const [race, face, ...gear] = look
   const paths = {
@@ -129,11 +131,11 @@ async function loadLook(root: string, look: number | number[]): Promise<NpcModel
   if (!model.meshes.length) return null
   if (own) {
     const clips = parseAnimationDat(await window.ffxi.readDat(root, own))
-    return { model, idle: clips.filter(c => c.name.startsWith('idl')), walk: clips.filter(c => c.name.startsWith('wlk')), mouth: clips.filter(c => c.name.startsWith('mou')), blink: clips.filter(c => c.name.startsWith('eye')), effects: null }
+    return { model, idle: clips.filter(c => c.name.startsWith('idl')), walk: clips.filter(c => c.name.startsWith('wlk')), mouth: clips.filter(c => c.name.startsWith('mou')), blink: clips.filter(c => c.name.startsWith('eye')), effects: null, file: own }
   }
   const moves = await loadMovementClips(root, race)
   const faceClips = await raceFace(root, race)
-  return { model, idle: moves?.idle ?? [], walk: moves?.walk ?? [], mouth: faceClips.mouth, blink: faceClips.blink, effects: null }
+  return { model, idle: moves?.idle ?? [], walk: moves?.walk ?? [], mouth: faceClips.mouth, blink: faceClips.blink, effects: null, file: SKELETON_PATHS[race] ?? null }
 }
 
 export interface RaceFace { mouth: ParsedAnimation[]; blink: ParsedAnimation[] }

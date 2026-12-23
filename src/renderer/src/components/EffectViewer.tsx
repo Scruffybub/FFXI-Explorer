@@ -3,12 +3,14 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import type { ParsedAnimation, ParsedDatFile, ParsedZone } from '../lib/ffxi-dat'
-import type { RoutineCommand, EffectRoutine } from '../lib/ffxi-dat/EffectRoutineParser'
+import type { RoutineCommand } from '../lib/ffxi-dat/EffectRoutineParser'
 import type { GeneratorSpawn } from '../lib/ffxi-dat/types'
 import type { ModelSettings } from '../lib/settings'
 import { buildModel, type BuiltModel } from '../lib/modelBuild'
 import { childEvents } from '../lib/weatherEvents'
 import { playSound } from '../lib/footstepSounds'
+import type { EffectStage } from '../lib/sceneSpells'
+import { stepRoutine, stopRoutine, type RoutineClock } from '../lib/routineClock'
 import { RendererSettings } from './ModelViewer'
 import { invertRigidMatrix4, poseSkeleton, skinMeshes } from '../lib/skinning'
 import { EffectParticles } from './WeatherParticles'
@@ -27,8 +29,7 @@ import { GAMMA_BLEND_LAYER } from '../lib/GammaBlendPass'
  *              own interval, at the actor's joint its header names — attach
  *              1 the caster's (joint 0), 2 the target's (joint 1)
  *   routine    run another routine of this file, from now; op 0x09 swaps
- *              caster and target. Routines from elsewhere (the shared damage
- *              reaction `mdam`) are skipped.
+ *              caster and target. When each runs: lib/routineClock.
  *   sound      play its sound pointer
  *
  * Before the script, the caster casts: the race file's cast routine for the
@@ -92,17 +93,7 @@ export interface EffectBundle {
   motions: ParsedAnimation[]
 }
 
-/** One placed actor: where its joints are in the world, and what it plays. */
-interface Stage {
-  joint(index: number, out: THREE.Vector3): THREE.Vector3
-  /** How far the model is turned about the vertical, world radians. */
-  yaw: number
-  /**
-   * Plays a motion now: looping, held on its last frame until told otherwise,
-   * or once and then back to idle.
-   */
-  play(clips: ParsedAnimation[], mode: 'loop' | 'hold' | 'once'): void
-}
+type Stage = EffectStage
 
 /** Seconds one pass of a motion takes: its longest part, 30 frames a second times its speed. */
 const motionSeconds = (clips: ParsedAnimation[]) =>
@@ -198,13 +189,9 @@ function Actor({ model, idle, x, yaw, onStage }: {
 }
 
 /** A routine running: where it is in its commands, which file it came from, and who it plays for. */
-interface Sequence {
-  routine: EffectRoutine
+interface Sequence extends RoutineClock {
   /** Index into the runner's sources: the file its generators and calls are looked up in first. */
   src: number
-  index: number
-  /** Effect frame the previous command ran at; the next runs `delay` after. */
-  cursor: number
   caster: Stage
   target: Stage
 }
@@ -229,7 +216,7 @@ interface RunLog { started: string[]; skipped: string[]; sounds: number[]; routi
  * `eis?`, hit sparks). A routine's names are looked for in its own file
  * first, then in the others in that order.
  */
-function EffectRunner({ sources, castRoutine, ownMotions, caster, target, playId, volume, casterMotions }: {
+export function EffectRunner({ sources, castRoutine, ownMotions, caster, target, playId, volume, casterMotions, onDone }: {
   sources: ParsedZone[]
   /** Motions the effect file carries, looked for before the race file's. */
   ownMotions: ParsedAnimation[]
@@ -241,6 +228,8 @@ function EffectRunner({ sources, castRoutine, ownMotions, caster, target, playId
   volume: number
   /** Every motion the caster's own files hold: a player's race file, a monster's model. */
   casterMotions: ParsedAnimation[]
+  /** Every frame once the scripts have ended and nothing emits (a scene lets the spell go). */
+  onDone?: () => void
 }) {
   const sequences = useRef<Sequence[]>([])
   /** The effect frame the spell's script starts at, after the cast; -1 when none is waiting. */
@@ -278,10 +267,11 @@ function EffectRunner({ sources, castRoutine, ownMotions, caster, target, playId
     const now = clock.getElapsedTime() * EFFECT_FPS
     const startRoutine = (src: number, name: string, at: number, c: Stage, t: Stage) => {
       const r = find.routine(src, '', name)
-      if (!r.hits.length) { log.current.skipped.push('routine ' + name); return false }
-      sequences.current.push({ routine: r.hits[0], src: r.src, index: 0, cursor: at, caster: c, target: t })
+      if (!r.hits.length) { log.current.skipped.push('routine ' + name); return null }
+      const seq: Sequence = { routine: r.hits[0], src: r.src, index: 0, cursor: at, caster: c, target: t }
+      sequences.current.push(seq)
       log.current.routines.push(name)
-      return true
+      return seq
     }
     if (pending.current >= 0 && caster && target) {
       pending.current = -1
@@ -338,7 +328,7 @@ function EffectRunner({ sources, castRoutine, ownMotions, caster, target, playId
         if (!found.hits.length && !sounds.length) log.current.skipped.push('gen ' + cmd.ref)
       } else if (cmd.kind === 'routine') {
         const [c, t] = cmd.onTarget ? [seq.target, seq.caster] : [seq.caster, seq.target]
-        startRoutine(seq.src, cmd.ref, at, c, t)
+        return startRoutine(seq.src, cmd.ref, at, c, t)
       } else if (cmd.kind === 'ranged') {
         // The race file's lc<type> / ls<type> (xim resolveRangedEffectId): a
         // song with no instrument sings (00), geomancy rings its handbell
@@ -348,7 +338,7 @@ function EffectRunner({ sources, castRoutine, ownMotions, caster, target, playId
       } else if (cmd.kind === 'stop') {
         running.current = running.current.filter(r => r.spawn.generator !== cmd.ref)
       } else if (cmd.kind === 'stopRoutine') {
-        sequences.current = sequences.current.filter(s => s.routine.name !== cmd.ref)
+        for (const s of sequences.current) if (s.routine.name === cmd.ref) stopRoutine(s, at)
       } else if (cmd.kind === 'motion') {
         // A race-file motion by name, ? any body part: stage 0 (the chant)
         // loops, a last stage 2 plays once, and stage 1 holds its end until
@@ -357,28 +347,24 @@ function EffectRunner({ sources, castRoutine, ownMotions, caster, target, playId
         const prefix = cmd.ref.replace(/\?$/, '')
         const pool = [...ownMotions, ...casterMotions]
         const clips = pool.filter(c => c.name.startsWith(prefix))
-        if (!clips.length) { log.current.skipped.push('motion ' + cmd.ref); return }
+        if (!clips.length) { log.current.skipped.push('motion ' + cmd.ref); return null }
         const stage = prefix[2]
         const hasStart = pool.some(c => c.name.startsWith(prefix.slice(0, 2) + '0'))
-        seq.caster.play(clips, stage === '0' || (stage === '1' && !hasStart) ? 'loop' : stage === '2' ? 'once' : 'hold')
+        seq.caster.play(clips, stage === '0' || (stage === '1' && !hasStart) ? 'loop' : stage === '2' ? 'once' : 'hold', cmd)
+      } else if (cmd.kind === 'part') {
+        seq.caster.part?.(cmd.slot, cmd.show)
       } else if (cmd.kind === 'sound') {
         const s = find.sound(seq.src, seq.routine.dir, cmd.ref).hits[0]
         if (s) { playSound(s.id, volume); log.current.sounds.push(s.id) } else log.current.skipped.push('sound ' + cmd.ref)
       }
+      return null
     }
     // Run every command whose time has come; a called routine joins the list.
     for (let k = 0; k < sequences.current.length; k++) {
       const seq = sequences.current[k]
-      while (seq.index < seq.routine.commands.length) {
-        const cmd = seq.routine.commands[seq.index]
-        if (seq.cursor + cmd.delay > now) break
-        seq.cursor += cmd.delay
-        seq.index++
-        if (cmd.kind === 'end') { seq.index = seq.routine.commands.length; break }
-        run(seq, cmd, seq.cursor)
-      }
+      stepRoutine(seq, now, (cmd, at) => run(seq, cmd, at))
     }
-    sequences.current = sequences.current.filter(s => s.index < s.routine.commands.length)
+    sequences.current = sequences.current.filter(s => s.hold || s.index < s.routine.commands.length)
     // Emit: one post per interval while running (a zero duration, one post).
     for (const r of running.current) {
       while (r.next <= now && r.next <= r.until) {
@@ -387,6 +373,7 @@ function EffectRunner({ sources, castRoutine, ownMotions, caster, target, playId
       }
     }
     running.current = running.current.filter(r => r.next <= r.until)
+    if (onDone && pending.current < 0 && scriptAt.current < 0 && !sequences.current.length && !running.current.length) onDone()
     if (CENSUS) (window as unknown as { __fxrun?: RunLog }).__fxrun = log.current
   })
   return null

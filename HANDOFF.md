@@ -4476,7 +4476,7 @@ rather than solved.
         `__lookPath`, `__parseLook`; `?splitparts=1` keeps each NPC part a
         mesh named for it.
       - Still open here: 0x28 in Zeid's kam1. Event op 0x73 casts magic on
-        an actor (XiEvents), not shown yet, 334 scenes; 0x76 only waits.
+        an actor: shown since 2026-12-22 (below); 0x76 only waits.
     - **Health check, 2026-12-21 (committed 40a4614).** Ryan asked for a full look.
       - **Fixed:** `npm test` (typecheck, version cases,
         `scripts/model-parts-test.cjs` over every NPC model) and
@@ -4554,6 +4554,40 @@ rather than solved.
           Throne Room fight the same big moments, 426 -> 344 readings. By eye
           Tavnazian Safehold 172 (a gesture given 0.6 of its length),
           Aht Urhgan Whitegate 592 (a 0/1 motion over a 0/1/2 one).
+      - **Spells in scenes, and effect timing, 2026-12-22 (uncommitted).**
+        - **Event op 0x73 and 0xC4** (caster at 3, target at 7, number at 1;
+          0xC4 one byte later, its sub-code first): 3,746 uses in 1,142
+          events, not the 334 noted before. 0x73's number is a spell's effect
+          number (file 0xAF0 + n: 43 Protect, 57 Haste, 122 and 497 the
+          teleporters' and Signet's). 0xC4 sub 2 is a monster move's
+          animation (all 69 used have a file with a `main`), sub 0 read as a
+          job ability's (plausible by scene, not proven), sub 1 unknown (its
+          number is 0 but once): left out, noted by the sweep.
+        - **Route:** `CutsceneRun.cast` -> lib/sceneSpells (a store) ->
+          components/SceneSpells, which runs the effect browser's
+          `EffectRunner` between the two actors. NpcStations and the avatar
+          publish where their joints are (`sceneActorsDrawn`); motions come
+          back as scene motions (`castPlay`), so they blend and return to
+          standing by the command's own numbers. As in the game nothing plays
+          if either actor is hidden. The script does not wait for it.
+        - Casting puts weapons away (shared `hwmg`) and no file brings them
+          back: a spell's part switches are undone as its script ends (ours).
+        - **Timing fault, fixed everywhere (lib/routineClock).** A command
+          runs and *then* waits its delay; the effect browser and scenes'
+          zone effects waited first, so effects came late and the release
+          motion a second late. Of 592 played-out motions followed by
+          another, 575 have a wait of their own length, 17 the other way;
+          xim agrees. 0x3B/0x3C hold the caller until the called routine
+          ends (the release, 60 frames, then the effect).
+        - By eye: Lower Jeuno 195:10088, Fort Karugo-Narugo [S] 753:111,
+          Port Jeuno 152:348 (Frypan), Eastern Adoulin 279:133; in the
+          browser Protect, Fire IV, Fast Blade, Goblin Rush; zone effect
+          Whitegate Runic Portal 120. Sweep: all 293 zones as before.
+        - **Next gap it shows:** op 0xB6 dresses actors that LandSandBoat
+          has no look for (Adoulin 133's two fighters are invisible while
+          their blows show): 9,130 events, 1,119 of them cinematic.
+        - Test script trap: the event list's buttons run number and line
+          count together ("Event 100883 lines").
       - **What names a scene, looked into 2026-12-22.** Event files only
         number them. Quest and mission titles, clients and summaries are in
         the client (d_msg, bytes inverted: ROM/176/61-72 at least), but

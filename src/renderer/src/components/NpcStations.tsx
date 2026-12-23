@@ -7,8 +7,9 @@ import { partSlot, type ParsedAnimation, type ParsedZone } from '../lib/ffxi-dat
 import type { GeneratorSpawn } from '../lib/ffxi-dat/types'
 import { ZoneEffects } from './WeatherParticles'
 import { buildModel, type BuiltModel } from '../lib/modelBuild'
-import { blinkOverlay, DEFAULT_BLEND, invertRigidMatrix4, MotionBlend, newBlinker, poseSkeleton, skinMeshes, type Blinker, type PoseOverlay, type SkinTarget } from '../lib/skinning'
+import { blinkOverlay, DEFAULT_BLEND, invertRigidMatrix4, jointPoint, MotionBlend, newBlinker, poseSkeleton, skinMeshes, type Blinker, type PoseOverlay, type SkinTarget } from '../lib/skinning'
 import { clearNpcModels, loadNpcModel, npcNames, npcStations, sceneActors, type NpcModel } from '../lib/npcStations'
+import { sceneActorsDrawn, type SceneActor } from '../lib/sceneSpells'
 import { mobSpawns, outAt, pointInRegion, regionHeight } from '../lib/mobSpawns'
 import { cutscenePartShown, cutsceneMotion, cutsceneNpcPose, cutsceneStore, cutsceneTalkTime, type SceneMotion } from '../lib/cutscene'
 
@@ -116,6 +117,8 @@ interface Placed {
   blinker: Blinker
   /** Its numbered parts (Part.slot), and whether each shows outside a scene. */
   parts: { mesh: THREE.Mesh; slot: number; shown: boolean }[]
+  /** Its bones as last posed, model space (a scene's spells find its hands by them). */
+  bones?: number[][]
   roam?: Roam
   /** A scene has it in hand (followScene). */
   inScene?: boolean
@@ -299,6 +302,19 @@ function followScene(npc: Placed): boolean {
   for (const p of npc.parts) p.mesh.visible = pose ? cutscenePartShown(post.index, pose, p.slot, p.shown) : p.shown
   if (npc.talk !== null) npc.since = MOTION_STEP
   return pose ? !!pose.hidden : post.sceneOnly
+}
+
+/** An NPC as a scene's spells see it. The zone's group turns Y and Z over, so it turns the other way in the world. */
+function sceneActor(npc: Placed): SceneActor {
+  const { skeleton } = npc.template.model.model
+  return {
+    file: npc.template.model.file,
+    get yaw() { return -npc.facing },
+    joint(index, out) {
+      jointPoint(skeleton, npc.bones, index, out).applyMatrix4(npc.group.matrix)
+      return out.set(out.x, -out.y, -out.z)
+    },
+  }
 }
 
 /** One frame of a monster's wandering: rest, pick somewhere, walk there. */
@@ -558,6 +574,14 @@ export function NpcStations({ root, zoneId, world, effectRange = null, npcs = tr
     }
   }, [root, zoneId, holder, camera, npcs, showMonsters, sceneHere, elsewhere, cast])
 
+  // Where a scene's spells start and land (SceneSpells).
+  useEffect(() => {
+    if (!sceneHere) return
+    const mine = placed.flatMap(n => (n.post ? [[n.post.index, sceneActor(n)] as const] : []))
+    for (const [index, actor] of mine) sceneActorsDrawn.set(index, actor)
+    return () => { for (const [index, actor] of mine) if (sceneActorsDrawn.get(index) === actor) sceneActorsDrawn.delete(index) }
+  }, [placed, sceneHere])
+
   // Who is out changes with the hour; checked when it moves, not every frame.
   const hour = monsters?.hour ?? 12
   useEffect(() => {
@@ -603,7 +627,9 @@ export function NpcStations({ root, zoneId, world, effectRange = null, npcs = tr
       if (npc.talk != null) face.push({ animations: npc.template.model.mouth, time: npc.talk })
       const blink = near ? blinkOverlay(npc.blinker, now, npc.template.model.blink) : null
       if (blink) face.push(blink)
-      skinMeshes(npc.skins, poseSkeleton(skeleton, npc.clips, inverseBind, npc.t, face, npc.blend, npc.action?.layers))
+      const pose = poseSkeleton(skeleton, npc.clips, inverseBind, npc.t, face, npc.blend, npc.action?.layers)
+      npc.bones = pose.worldMats
+      skinMeshes(npc.skins, pose)
       for (const g of npc.geometries) g.getAttribute('position').needsUpdate = true
       npc.posed = true
     }

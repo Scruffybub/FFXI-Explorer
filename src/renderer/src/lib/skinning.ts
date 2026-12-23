@@ -1,3 +1,4 @@
+import type { Vector3 } from 'three'
 import type { ParsedAnimation, ParsedSkeleton } from './ffxi-dat'
 
 /**
@@ -106,6 +107,15 @@ export interface SkinTarget {
     localPos2: Float32Array
     weights: Float32Array
   }
+}
+
+/** A numbered joint (SkeletonParser jointRefs: a hand, the feet) as `bones` pose it, model space; the origin when there is none. */
+export function jointPoint(skeleton: ParsedSkeleton | null | undefined, bones: number[][] | undefined, index: number, out: Vector3): Vector3 {
+  const ref = skeleton?.jointRefs?.[index]
+  const m = ref && (bones ?? skeleton!.matrices)[ref.bone]
+  if (!ref || !m) return out.set(0, 0, 0)
+  const [x, y, z] = ref.offset
+  return out.set(x * m[0] + y * m[4] + z * m[8] + m[12], x * m[1] + y * m[5] + z * m[9] + m[13], x * m[2] + y * m[6] + z * m[10] + m[14])
 }
 
 export interface PoseResult {

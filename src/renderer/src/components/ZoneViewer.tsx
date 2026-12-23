@@ -11,7 +11,7 @@ import { sampleSkyGradient, SYSTEM_SPAWN_DIR } from '../lib/ffxi-dat'
 import { isSkyWeatherMesh, isWaterMesh, weatherStateOf } from '../lib/zoneMeshKinds'
 import { sampleKeyFrames } from '../lib/ffxi-dat/GeneratorParser'
 import { buildModel, type BuiltModel } from '../lib/modelBuild'
-import { blinkOverlay, DEFAULT_BLEND, invertRigidMatrix4, MotionBlend, newBlinker, poseSkeleton, skinMeshes, type PoseOverlay } from '../lib/skinning'
+import { blinkOverlay, DEFAULT_BLEND, invertRigidMatrix4, jointPoint, MotionBlend, newBlinker, poseSkeleton, skinMeshes, type PoseOverlay } from '../lib/skinning'
 import { CollisionWorld } from '../lib/CollisionWorld'
 import { viewPose } from '../lib/viewPose'
 import type { MovementClips } from '../lib/characterModel'
@@ -37,6 +37,9 @@ import { LampLights } from './LampLights'
 import { zoneLamps, LAMP_VERTEX_PARS, LAMP_FRAGMENT_PARS, LAMP_VERTEX, buildLampTexture, lampSlots } from '../lib/zoneLamps'
 import { LensFlare } from './LensFlare'
 import { NpcStations } from './NpcStations'
+import { SKELETON_PATHS } from '../lib/ffxi-dat'
+import { SceneSpells } from './SceneSpells'
+import { SCENE_PLAYER, sceneActorsDrawn } from '../lib/sceneSpells'
 import { setZoneMeshes } from '../lib/zoneExport'
 import { CameraPathPlayer } from './CameraPathPlayer'
 import { cameraPathStore } from '../lib/cameraPath'
@@ -2767,6 +2770,22 @@ function Avatar({
     }
   }, [moves, character.skeleton, inverseBind, feet])
   const footAt = useMemo(() => new THREE.Vector3(), [])
+  // In a scene, where its spells start and land on you (SceneSpells).
+  const bones = useRef<number[][]>(undefined)
+  const inScene = !!override
+  useEffect(() => {
+    if (!inScene || !built) return
+    const actor = {
+      file: SKELETON_PATHS[cutsceneStore.get().playerRace] ?? null,
+      get yaw() { return group.current?.rotation.y ?? 0 },
+      joint(index: number, out: THREE.Vector3) {
+        jointPoint(character.skeleton, bones.current, index, out)
+        return inner.current ? out.applyMatrix4(inner.current.matrixWorld) : out
+      },
+    }
+    sceneActorsDrawn.set(SCENE_PLAYER, actor)
+    return () => { if (sceneActorsDrawn.get(SCENE_PLAYER) === actor) sceneActorsDrawn.delete(SCENE_PLAYER) }
+  }, [inScene, built, character.skeleton])
 
   useFrame(({ clock }, delta) => {
     if (!group.current) return
@@ -2804,6 +2823,7 @@ function Avatar({
     const eyes = blink ? blinkOverlay(blinker.current, clock.elapsedTime, blink) : null
     if (eyes) face.push(eyes)
     const pose = poseSkeleton(character.skeleton, play, inverseBind, time.current, face, blend, scene?.layers)
+    bones.current = pose.worldMats
     skinMeshes(built.skinTargets, pose)
 
     if (feet && footsteps && inner.current && state.current !== 'idle') {
@@ -5107,6 +5127,7 @@ export default function ZoneViewer({
       )}
       {/* A cutscene's zone effects play with zone effects off, too: they only run when the scene starts them. */}
       {(scene.zoneEffects || !!cutscene.request) && !scene.mapView && <TriggeredEffects zone={zoneData} range={scene.effectRange} />}
+      {cutscene.request && !scene.mapView && npcZone && <SceneSpells root={npcZone.root} volume={soundVolume} />}
       {footsteps && !character && <FootstepCadence body={walkBody} footsteps={footsteps} />}
       {!scene.mapView && soundVolume > 0 && <AmbientSoundPlayer zone={zoneData} volume={soundVolume} />}
 

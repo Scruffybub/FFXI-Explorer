@@ -10,19 +10,19 @@
  *   u8 op, u16 (low 5 bits: words in the command, counting this one), u8,
  *   u16 delay, u16 duration, then the arguments
  *
- * and runs until op 0x00. Delays are sequential: each command waits its delay
- * after the one before. Frames are 60 a second, the effect clock.
+ * and runs until op 0x00. Delays are sequential: a command runs, then the
+ * routine waits its delay (lib/routineClock). Frames are 60 a second, the
+ * effect clock.
  *
- * Kept here: what the spell browser plays (0x3B/0x3C are calls that block
- * their caller in the game; here they run alongside). Everything else is kept
- * as `other` so its delay still counts.
+ * Kept here: what the spell browser plays. Everything else is kept as
+ * `other` so its delay still counts.
  */
 
 export type RoutineCommand =
   /** Start a generator, emitting for `duration` frames (0: one emission). */
   | { kind: 'generator'; delay: number; duration: number; ref: string }
-  /** Run another routine; `onTarget` swaps caster and target (op 0x09). */
-  | { kind: 'routine'; delay: number; ref: string; onTarget: boolean }
+  /** Run another routine; `onTarget` swaps caster and target (op 0x09); `blocking` waits for it (0x3B, 0x3C). */
+  | { kind: 'routine'; delay: number; ref: string; onTarget: boolean; blocking: boolean }
   /**
    * Op 0x57, a linked routine (xim LinkedEffectRoutine): NPC files chain their
    * spawn scripts with it (a gathering point's init -> str0 starts its
@@ -31,8 +31,8 @@ export type RoutineCommand =
   | { kind: 'link'; delay: number; ref: string }
   /** Play a sound pointer, heard from the caster or the target. */
   | { kind: 'sound'; delay: number; ref: string; onTarget: boolean; near: number; far: number }
-  /** Play a motion on the actor: `ma2?` is a spell's release, ? any body part. */
-  | { kind: 'motion'; delay: number; ref: string }
+  /** Play a motion on the actor: `ma2?` is a spell's release, ? any body part. The numbers are cutscene.ts SchedCommand's. */
+  | { kind: 'motion'; delay: number; ref: string; duration: number; plays: number; blendIn: number; blendOut: number }
   /** Stop a generator emitting (0x2D stop, 0x1E fade out: both end its emission here). */
   | { kind: 'stop'; delay: number; ref: string }
   /** Stop a running routine (0x5F): a release ends the casting circle's `ner2`. */
@@ -89,7 +89,11 @@ export function parseEffectRoutine(view: DataView, blockStart: number, blockEnd:
     const argWords = words - 2
     if (op === 0x00) { commands.push({ kind: 'end', delay }); break }
     if (op === 0x05 && argWords >= 1) {
-      commands.push({ kind: 'motion', delay, ref: readName(view, args) })
+      const full = argWords >= 6
+      commands.push({
+        kind: 'motion', delay, ref: readName(view, args), duration, plays: full ? view.getUint8(args + 22) & 0x7f : 1,
+        blendIn: full ? view.getUint16(args + 16, true) : 0, blendOut: full ? view.getUint16(args + 20, true) : 0,
+      })
     } else if (op === 0x02 && argWords >= 1) {
       commands.push({ kind: 'generator', delay, duration, ref: readName(view, args) })
     } else if ((op === 0x1e || op === 0x2d) && argWords >= 1) {
@@ -103,7 +107,7 @@ export function parseEffectRoutine(view: DataView, blockStart: number, blockEnd:
     } else if (op === 0x5f && argWords >= 1) {
       commands.push({ kind: 'stopRoutine', delay, ref: readName(view, args) })
     } else if ((op === 0x03 || op === 0x09 || op === 0x3b || op === 0x3c || (op === 0x0a && argWords !== 6)) && argWords >= 1) {
-      commands.push({ kind: 'routine', delay, ref: readName(view, args), onTarget: op === 0x09 })
+      commands.push({ kind: 'routine', delay, ref: readName(view, args), onTarget: op === 0x09, blocking: op === 0x3b || op === 0x3c })
     } else if ((op === 0x0a || op === 0x0b) && argWords >= 6) {
       commands.push({
         kind: 'sound', delay, ref: readName(view, args), onTarget: op === 0x0b,
