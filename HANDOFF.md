@@ -4554,7 +4554,7 @@ rather than solved.
           Throne Room fight the same big moments, 426 -> 344 readings. By eye
           Tavnazian Safehold 172 (a gesture given 0.6 of its length),
           Aht Urhgan Whitegate 592 (a 0/1 motion over a 0/1/2 one).
-      - **Spells in scenes, and effect timing, 2026-12-22 (uncommitted).**
+      - **Spells in scenes, and effect timing, 2026-12-22 (committed 179361c).**
         - **Event op 0x73 and 0xC4** (caster at 3, target at 7, number at 1;
           0xC4 one byte later, its sub-code first): 3,746 uses in 1,142
           events, not the 334 noted before. 0x73's number is a spell's effect
