@@ -128,10 +128,10 @@ export function poseSkeleton(
   time: number,
   overlay?: PoseOverlay | PoseOverlay[],
   blend?: MotionBlend,
-  hold?: boolean,
+  layers?: PoseOverlay[],
 ): PoseResult {
   const boneCount = skeleton.bones.length
-  const localMats = localPose(skeleton, animations, time, overlay, blend, hold)
+  const localMats = localPose(skeleton, animations, time, overlay, blend, layers)
 
   // Cascade to world space. Bones are ordered parents-first, so a single
   // forward pass suffices.
@@ -160,8 +160,10 @@ export function poseSkeleton(
 /**
  * Clips laid over the pose on their own clock, overwriting only the bones
  * they drive: a talking jaw (mou4) or a blink (eye3) over whatever the body plays.
+ * With `fit`, seconds: each clip takes that long whatever its own speed, and
+ * `time` runs 0 to `fit`, which is its last frame.
  */
-export interface PoseOverlay { animations: ParsedAnimation[]; time: number }
+export interface PoseOverlay { animations: ParsedAnimation[]; time: number; fit?: number }
 
 /** When the next blink is due, and when the last began (seconds on the caller's clock). */
 export interface Blinker { next: number; start: number }
@@ -234,14 +236,14 @@ export class MotionBlend {
   }
 }
 
-/** `hold`: a clip past its end stays there, where it otherwise starts over (a body part shorter than the rest). */
+/** `layers`: a scene's motions over `animations`, and part of what `blend` eases; `overlay` (the face) is not. */
 export function localPose(
   skeleton: ParsedSkeleton,
   animations: ParsedAnimation[],
   time: number,
   overlay?: PoseOverlay | PoseOverlay[],
   blend?: MotionBlend,
-  hold = false,
+  layers?: PoseOverlay[],
 ): number[][] {
   const boneCount = skeleton.bones.length
 
@@ -253,13 +255,12 @@ export function localPose(
     pose.set(b.position, i * 7 + 4)
   }
 
-  const apply = (list: ParsedAnimation[], t: number, hold = false) => {
+  const apply = (list: ParsedAnimation[], t: number, fit?: number) => {
   for (const anim of list) {
     let j = 0, n = 0, j1 = 0
     if (anim.frameCount > 1) {
       const total = anim.frameCount - 1
-      const f = t * anim.speed * 30
-      const frame = hold && f >= total ? total : (f % total + total) % total
+      const frame = fit ? Math.min(1, Math.max(0, t / fit)) * total : ((t * anim.speed * 30) % total + total) % total
       j = Math.floor(frame)
       n = frame - j
       j1 = Math.min(j + 1, total)
@@ -304,7 +305,8 @@ export function localPose(
     }
   }
   }
-  apply(animations, time, hold)
+  apply(animations, time)
+  for (const l of layers ?? []) apply(l.animations, l.time, l.fit)
   // Under the face, whose jaw and eyelids keep their own time.
   blend?.mix(pose)
   for (const o of Array.isArray(overlay) ? overlay : overlay ? [overlay] : []) apply(o.animations, o.time)

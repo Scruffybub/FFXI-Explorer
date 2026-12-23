@@ -6,7 +6,7 @@ import { lsbName, npcMarks, npcModelFileId, npcStations, sceneActors } from './n
 import type { CollisionWorld } from './CollisionWorld'
 import { parseAnimationDat, SKELETON_PATHS, type ParsedAnimation } from './ffxi-dat'
 import animationPaths from '../../../../resources/animation-paths.json'
-import { DEFAULT_BLEND } from './skinning'
+import { DEFAULT_BLEND, type PoseOverlay } from './skinning'
 import { sceneName } from './sceneNames'
 import { sceneEffects } from './triggeredEffects'
 
@@ -78,12 +78,12 @@ interface CameraKey { eye: THREE.Vector3; target: THREE.Vector3; lens: number; t
 interface SchedCommand {
   op: number; delay: number; duration: number; name: string; rgba: [number, number, number, number]
   /**
-   * Op 0x05 (play a motion): its speed, and how many times it plays (u16 at
+   * Op 0x05 (play a motion): how many times it plays (u8 at
    * +22; 0 = over and over until the next). Read backwards (1 = loops) until
    * 2026-12-21: of 21,400 in the scene motion files, 95% of the 0s end where
    * they began and all but three are their action's last; 90% of the 1s don't.
    */
-  speed: number; plays: number
+  plays: number
   /**
    * Op 0x05's blends, frames: into it (u16 at +16, 0 = a cut), and out of it
    * back to standing (u16 at +20, 0 = none given). xim's names; its out time
@@ -96,8 +96,30 @@ interface SchedCommand {
 }
 /** A loaded file's cameras, schedulers and animations (event files and motion files alike). */
 interface Lib { cameras: Map<string, CameraKey[]>; schedulers: Map<string, SchedCommand[]>; clips: ParsedAnimation[] }
-/** One motion of an actor's action, scene seconds. */
-interface Segment { start: number; end: number; clips: ParsedAnimation[]; plays: number; speed: number; blendIn: number; blendOut: number }
+/**
+ * One motion of an actor's action. `seconds`: how long one play takes, the
+ * command's duration, to which the clips are fitted whatever their own speed:
+ * of 81 motions given less than their own length and followed by one that
+ * starts exactly at their end or at the cut, 80 end (2026-12-22). `last`:
+ * nothing later in its action drives its body parts.
+ */
+interface Segment { id: number; start: number; seconds: number; clips: ParsedAnimation[]; plays: number; blendIn: number; blendOut: number; last: boolean }
+let segmentId = 0
+
+/** The body part a clip drives, its name's digit: 0 legs, 1 upper body, 2 up the rest; a lone unnumbered clip is 0. */
+const partOf = (c: ParsedAnimation) => (/\d/.test(c.name[3] ?? '') ? c.name[3] : '0')
+/**
+ * The clips a motion command names: `tlk?` every body part's tlk, `wz21`
+ * that clip alone (wz20 is another motion). Until 2026-12-22 it played both.
+ */
+function clipsNamed(libs: Lib[], name: string): ParsedAnimation[] {
+  const stem = name.slice(0, 3)
+  if (name[3] !== '?') for (const l of libs) {
+    const own = l.clips.filter(a => a.name === name)
+    if (own.length) return own
+  }
+  return libs.find(l => l.clips.some(a => a.name.startsWith(stem)))?.clips.filter(a => a.name.startsWith(stem)) ?? []
+}
 interface Running { name: string; start: number; end: number }
 
 export interface CutsceneMessage { speaker: string | null; text: string; choices?: string[] }
@@ -328,7 +350,7 @@ function readScheduler(v: DataView, start: number, end: number): SchedCommand[] 
     const motion = op === 0x05 && args + 24 <= end
     out.push({
       op, delay: v.getUint16(c + 4, true), duration: v.getUint16(c + 6, true), name, rgba,
-      speed: motion ? v.getFloat32(args + 8, true) || 1 : 1, plays: motion ? v.getUint8(args + 22) & 0x7f : 1,
+      plays: motion ? v.getUint8(args + 22) & 0x7f : 1,
       blendIn: motion ? v.getUint16(args + 16, true) : 0, blendOut: motion ? v.getUint16(args + 20, true) : 0,
       raw: new Uint8Array(v.buffer, v.byteOffset + args, Math.max(0, Math.min(end, c + words * 4) - args)),
     })
@@ -378,7 +400,7 @@ export interface ActorPose {
   race?: number
   /** Its numbered parts (weapons) as the scene's actions switch them: scene seconds, part, on or off. */
   parts?: { at: number; slot: number; show: boolean }[]
-  /** The action it plays (tlk0, thk1..): its motions in turn. */
+  /** The action it plays (tlk0, thk1..): its motions in turn, after those of earlier ones still driving a body part. */
   action?: { name: string; segments: Segment[] }
   /** Where a walk (0x1F, 0x31, 0x5A) is headed, at speed units a second. */
   walk?: { x: number; y: number; z: number; speed: number; until: number }
@@ -402,39 +424,57 @@ export function cutsceneNpcPose(index: number): ActorPose | null {
   return current?.npcPose(index) ?? null
 }
 /**
- * What an actor plays now: `clips` (null: its idle) at `time` seconds,
- * blended in over `blend` seconds when `key` is new (MotionBlend). `hold`:
- * its body parts wait at their ends for the longest (localPose); in about
- * 120 of the scene files' 5,800 played-once motions they differ in length.
+ * What an actor plays now: the scene's motions (`layers`) over `rest`, its
+ * idle's clips for the body parts they leave alone, on the idle's own clock.
+ * Blended in over `blend` seconds when `key` is new (MotionBlend).
  */
-export interface SceneMotion { clips: ParsedAnimation[] | null; time: number; key: unknown; blend: number; hold: boolean }
+export interface SceneMotion { rest: ParsedAnimation[]; layers: PoseOverlay[]; key: unknown; blend: number }
+
+/** How long the longest of `clips` runs at its own speed, seconds. */
+const naturalLength = (clips: ParsedAnimation[]) => Math.max(...clips.map(c => (c.frameCount - 1) / (30 * (c.speed || 1))))
+
+/** The motion last started for each body part, with its clip. */
+function latestByPart(segments: Segment[], now: number): Map<string, { segment: Segment; clip: ParsedAnimation }> {
+  const out = new Map<string, { segment: Segment; clip: ParsedAnimation }>()
+  for (const segment of segments) if (segment.start <= now) for (const clip of segment.clips) out.set(partOf(clip), { segment, clip })
+  return out
+}
 
 /**
- * The motion an actor plays now, and how far in (seconds): its action's
- * motions in turn, each repeating as often as the action says (0 = until
- * something else plays). One that has played out holds its last frame (a
+ * The motions an actor plays now, each body part its own: the last to start
+ * for it, repeating as often as the action says (0 = until something else
+ * takes the part over). One that has played out holds its last frame (a
  * kneel, a fall), unless the action blends out of it or it ends as the
- * actor stands, when it is back to `idle`. The Shadow Lord wakes (wu10),
- * holds, then rises (wu20) from exactly there; a thinker's thk2 lowers the
- * hand and he stands. Null with no action.
+ * actor stands, when the part is back to `idle`. The Shadow Lord wakes
+ * (wu10), holds, then rises (wu20) from exactly there; a thinker's thk2
+ * lowers the hand and he stands. So a gesture of the upper body leaves a
+ * seated actor's legs seated. Null with no action.
  */
 export function cutsceneMotion(pose: ActorPose, idle: ParsedAnimation[]): SceneMotion | null {
   const a = pose.action, now = current?.time ?? 0
   if (!a?.segments.length) return null
-  let seg = a.segments[0]
-  for (const s of a.segments) if (s.start <= now) seg = s
-  let time = (now - seg.start) * seg.speed
-  if (seg.plays) {
-    const length = Math.max(...seg.clips.map(c => (c.frameCount - 1) / (30 * (c.speed || 1))))
-    if (time >= length * seg.plays) {
-      if (seg === a.segments[a.segments.length - 1] && (seg.blendOut || endsStanding(seg.clips, idle))) {
-        return { clips: null, time: 0, key: idle, blend: seg.blendOut / FPS || DEFAULT_BLEND, hold: false }
-      }
-      time = Math.max(0, length - 1e-3)
-    } else if (length > 0) time %= length
+  // The newest change's own blend as it happens; otherwise (after a walk) the usual one.
+  let blend = DEFAULT_BLEND, changed = now - 0.5
+  const change = (at: number, seconds: number) => { if (at > changed) { changed = at; blend = seconds } }
+  const playing: { segment: Segment; clip: ParsedAnimation; part: string; time: number }[] = []
+  const latest = latestByPart(a.segments, now)
+  for (const [part, { segment: s, clip }] of latest) {
+    const end = s.start + s.seconds * s.plays, done = s.plays > 0 && now >= end
+    change(s.start, s.blendIn / FPS)
+    if (done && s.last && (s.blendOut || endsStanding(s.clips, idle))) { change(end, s.blendOut / FPS || DEFAULT_BLEND); continue }
+    // Finished, and all the rest of its motion taken over: a part the idle hasn't (a coat's tails) is let go, not left in a pose the body has left.
+    if (done && s.clips.length > 1 && !idle.some(c => partOf(c) === part) && s.clips.every(c => c === clip || latest.get(partOf(c))?.segment !== s)) continue
+    playing.push({ segment: s, clip, part, time: done ? s.seconds : (now - s.start) % s.seconds })
   }
-  // Its own blend as it starts; back to it later (after a walk), the usual one.
-  return { clips: seg.clips, time, key: seg, blend: now - seg.start < 0.5 ? seg.blendIn / FPS : DEFAULT_BLEND, hold: seg.plays > 0 }
+  if (!playing.length) return { rest: idle, layers: [], key: idle, blend }
+  // Where two drive the same bone the newer wins, then the higher part (xim's slots).
+  playing.sort((x, y) => x.segment.start - y.segment.start || (x.part < y.part ? -1 : 1))
+  return {
+    rest: idle.filter(c => !playing.some(p => p.part === partOf(c))),
+    layers: playing.map(p => ({ animations: [p.clip], time: p.time, fit: p.segment.seconds })),
+    key: playing.map(p => p.segment.id).join(),
+    blend,
+  }
 }
 /**
  * True if `clips` end near `idle`'s first pose: no bone they share turned
@@ -1019,14 +1059,20 @@ export class CutsceneRun {
       const part = partSwitch(c)
       if (part) (p.parts ??= []).push({ at: t, ...part })
       if (c.op === 0x05) {
-        const stem = c.name.slice(0, 3)
-        const clips = (lib.clips.some(a => a.name.startsWith(stem)) ? lib : libs.find(l => l.clips.some(a => a.name.startsWith(stem))))?.clips.filter(a => a.name.startsWith(stem)) ?? []
-        if (clips.length) segments.push({ start: t, end: t + c.duration / FPS, clips, plays: c.plays, speed: c.speed, blendIn: c.blendIn, blendOut: c.blendOut })
+        const clips = clipsNamed([lib, ...libs], c.name)
+        if (clips.length) segments.push({ id: ++segmentId, start: t, seconds: c.duration / FPS || naturalLength(clips) || 1 / FPS, clips, plays: c.plays, blendIn: c.blendIn, blendOut: c.blendOut, last: false })
       }
       t += c.delay / FPS
     }
-    if (segments.length) p.action = { name: tag, segments }
-    this.probe?.act?.(this.now, actor, tag, [lib.schedulers.get(tag)!.map(c => c.op.toString(16) + ":" + c.name + "@" + c.delay + ([0x05, 0x02, 0x01, 0x00].includes(c.op) ? "" : "[" + [...c.raw].map(x => x.toString(16).padStart(2, "0")).join(" ") + "]")).join(" "), ...segments.map(s => `${s.clips.map(c => c.name + "(" + ((c.frameCount - 1) / (30 * (c.speed || 1))).toFixed(2) + "s)").join("+")} ${(s.start - this.now).toFixed(2)}-${(s.end - this.now).toFixed(2)}${s.plays ? ` plays ${s.plays}` : " loops"} x${s.speed} blend ${s.blendIn}/${s.blendOut}`)])
+    if (segments.length) {
+      // What drives each body part now goes on until this action takes it over.
+      const going = [...latestByPart(p.action?.segments ?? [], this.now).values()].map(x => x.segment)
+      const all = [...new Set(going)].sort((a, b) => a.start - b.start || a.id - b.id).concat(segments)
+      // One already its action's last stays so (it may be back to standing); one whose follow-up this action cut off becomes so.
+      all.forEach((s, i) => { s.last ||= !all.slice(i + 1).some(n => n.clips.some(c => s.clips.some(d => partOf(c) === partOf(d)))) })
+      p.action = { name: tag, segments: all }
+    }
+    this.probe?.act?.(this.now, actor, tag, [lib.schedulers.get(tag)!.map(c => c.op.toString(16) + ":" + c.name + "@" + c.delay + ([0x05, 0x02, 0x01, 0x00].includes(c.op) ? "" : "[" + [...c.raw].map(x => x.toString(16).padStart(2, "0")).join(" ") + "]")).join(" "), ...segments.map(s => `${s.clips.map(c => c.name + "(" + naturalLength([c]).toFixed(2) + "s)").join("+")} ${(s.start - this.now).toFixed(2)}-${(s.start + s.seconds - this.now).toFixed(2)}${s.plays ? ` plays ${s.plays}` : " loops"} blend ${s.blendIn}/${s.blendOut}`)])
     this.running = this.running.filter(x => x.name !== tag)
     this.running.push({ name: tag, start: this.now, end: t })
     return true

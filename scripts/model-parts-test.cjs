@@ -77,5 +77,11 @@ check(bad === 0, `${bad} meshes with an index or texture out of range`)
   check(cut.first > 0.3 && cut.last === 0, `a 0 blend cuts (${cut.first.toFixed(2)} in one frame)`)
   check(eased.first < cut.first / 8, `a half-second blend moves ${eased.first.toFixed(2)} in its first frame`)
   check(eased.last === 0, 'and ends exactly on the new motion')
+
+  // A scene fits each motion to its command's time: twice as long is half speed, and it ends on its last frame.
+  const len = Math.max(...to.map(a => (a.frameCount - 1) / (30 * a.speed)))
+  const fitted = t => skin.poseSkeleton(m.skeleton, [], inv, 0, undefined, undefined, [{ animations: to, time: t, fit: len * 2 }]).worldMats
+  check(gap(fitted(len), at(to, len / 2)) < 1e-6, 'a motion given twice its time is halfway at its own length')
+  check(gap(fitted(len * 2), at(to, len - 1e-6)) < 1e-3, 'and ends on its last frame')
 }
 process.exit(failed ? 1 : 0)

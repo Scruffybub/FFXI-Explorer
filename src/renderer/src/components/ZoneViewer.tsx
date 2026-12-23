@@ -2672,7 +2672,7 @@ function CutsceneAvatar({ character, moves, root }: { character: ParsedDatFile &
 function Avatar({
   character, body, playing, speed, motion, moves, footsteps, override, jaw, blink,
 }: {
-  /** Cutscenes: a motion to play instead of the idle (clips and time), when standing. */
+  /** Cutscenes: motions to play over the idle, when standing. */
   override?: (idle: ParsedAnimation[]) => SceneMotion | null
   /** Cutscenes: the jaw laid over the pose while you speak. */
   jaw?: () => PoseOverlay | null
@@ -2791,10 +2791,9 @@ function Avatar({
     } else if (playing && b.moving) {
       time.current += delta * speed
     }
-    let at = time.current
     const scene = !b.moving && override ? override(moves?.idle ?? play) : null
-    if (scene?.clips?.length) { play = scene.clips; at = scene.time }
-    if (play.length === 0) return
+    if (scene) play = scene.rest
+    if (play.length === 0 && !scene?.layers.length) return
     // Hidden by the scene: it comes back without a blend.
     if (group.current.parent?.visible === false) blend.reset()
     else blend.play(scene?.key ?? play, scene?.blend ?? DEFAULT_BLEND, delta)
@@ -2804,7 +2803,7 @@ function Avatar({
     if (talking) face.push(talking)
     const eyes = blink ? blinkOverlay(blinker.current, clock.elapsedTime, blink) : null
     if (eyes) face.push(eyes)
-    const pose = poseSkeleton(character.skeleton, play, inverseBind, at, face, blend, scene?.hold)
+    const pose = poseSkeleton(character.skeleton, play, inverseBind, time.current, face, blend, scene?.layers)
     skinMeshes(built.skinTargets, pose)
 
     if (feet && footsteps && inner.current && state.current !== 'idle') {

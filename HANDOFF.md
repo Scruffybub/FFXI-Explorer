@@ -4532,12 +4532,36 @@ rather than solved.
           launch; plugged in, Balanced. Cause not found (the time is in
           three's render calls, so the processor). Compare by timing the code
           itself, or over several launches each.
-        - **Seen, not done:** xim plays a motion over the command's
-          *duration*; ours at the clip's own speed. They agree in about 9 of
-          10; where they don't (many exactly double) ours is likely too fast.
-          And a motion that drives only some body parts leaves the others in
-          the bind pose; the game keeps what they were playing. About 25 of
-          355 player motions leave out a good part of the body.
+      - **Motion length and body parts, 2026-12-22 (uncommitted).** In
+        `cutsceneMotion` (lib/cutscene) and `poseSkeleton`'s `layers`:
+        - **One play takes the command's duration** (+6), whatever the
+          clip's own speed; every part of it is stretched to that. Of about
+          26,000 uses 93% agree with the clip anyway. Proof it is a stretch
+          and not a cut: 81 motions given less than their length are
+          followed by one that starts exactly at their end pose or at the
+          cut's; 80 the end. Duration 0: its own length.
+        - **Body parts are the clip name's digit** (0 legs, 1 upper body, 2
+          up loose parts). A motion takes over only the parts it has; the
+          others go on with the earlier motion, or the idle. Finished, a
+          part holds or goes back as before; one the idle lacks, whose
+          motion has otherwise been taken over, is let go (our judgement,
+          near xim's, which clears such slots).
+        - **`wz21` names one clip, `wz2?` all its parts.** We used to play
+          wz20 with it.
+        - **Checked:** scene sweep of all 293 zones: clean counts per zone
+          unchanged (ten affected zones again on the final code). Jumps old
+          and new side by side: Bastok Markets 243 2 -> 0, 439 0; the whole
+          Throne Room fight the same big moments, 426 -> 344 readings. By eye
+          Tavnazian Safehold 172 (a gesture given 0.6 of its length),
+          Aht Urhgan Whitegate 592 (a 0/1 motion over a 0/1/2 one).
+      - **What names a scene, looked into 2026-12-22.** Event files only
+        number them. Quest and mission titles, clients and summaries are in
+        the client (d_msg, bytes inverted: ROM/176/61-72 at least), but
+        nothing found ties one to an event number; ours come from LSB's
+        scripts. Of 30,318 events with lines, 5,251 have such a title; of
+        the other 25,067 a character is known (the owner or a speaker) for
+        23,415, so "who speaks" would label nearly all. LSB's name list
+        would name only 39 of the 4,263 unnamed event owners.
       - **Known, not done:** the remaining npm audit warnings are build
         tools (electron-builder 25, electron-vite 2, vite 5). ZoneViewer.tsx is 5,100 lines. The renderer bundle is 22 MB,
         mostly the resources JSON.
