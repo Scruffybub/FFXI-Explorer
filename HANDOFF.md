@@ -4532,7 +4532,7 @@ rather than solved.
           launch; plugged in, Balanced. Cause not found (the time is in
           three's render calls, so the processor). Compare by timing the code
           itself, or over several launches each.
-      - **Motion length and body parts, 2026-12-22 (uncommitted).** In
+      - **Motion length and body parts, 2026-12-22 (committed 1db9828).** In
         `cutsceneMotion` (lib/cutscene) and `poseSkeleton`'s `layers`:
         - **One play takes the command's duration** (+6), whatever the
           clip's own speed; every part of it is stretched to that. Of about
